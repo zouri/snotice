@@ -1,10 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../providers/server_provider.dart';
 import '../../theme/app_animation.dart';
-import '../../theme/app_colors.dart';
 import '../../theme/app_text_styles.dart';
 import '../widgets/main/shell_dimensions.dart';
 import 'call_log_page.dart';
@@ -29,54 +31,81 @@ class _AppShellState extends State<AppShell> {
     final colorScheme = Theme.of(context).colorScheme;
     final brightness = Theme.of(context).brightness;
     final l10n = AppLocalizations.of(context)!;
-    final windowBackground = AppColors.windowBackgroundFor(brightness);
-    final shellBorder = AppColors.shellBorderFor(brightness);
+    final chromeBackground = brightness == Brightness.dark
+        ? const Color(0xFF0F182A)
+        : const Color(0xFFDCE3ED);
+    final topBandHeight = Platform.isMacOS
+        ? 0.0
+        : ShellDimensions.shellFrameHeight;
 
     return Scaffold(
-      backgroundColor: windowBackground,
+      backgroundColor: chromeBackground,
       body: SafeArea(
-        child: Container(
-          decoration: BoxDecoration(
-            color: windowBackground,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: shellBorder),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Row(
-            children: [
-              _SideNav(
-                selectedTab: _currentTab,
-                onSelect: (tab) {
-                  if (_currentTab == tab) {
-                    return;
-                  }
-                  setState(() {
-                    _currentTab = tab;
-                  });
-                },
-                callLogsLabel: l10n.navCallLogs,
-                httpApiLabel: l10n.navHttpApi,
-                notificationTestLabel: l10n.navNotificationTest,
-                settingsLabel: l10n.navSettings,
-                serverRunningLabel: l10n.trayServiceRunning,
-                serverStoppedLabel: l10n.trayServiceNotRunning,
-              ),
-              Expanded(
-                child: ColoredBox(
-                  color: colorScheme.surface,
-                  child: IndexedStack(
-                    index: _currentTab.index,
-                    children: const [
-                      CallLogPage(),
-                      HttpApiPage(),
-                      NotificationTestPage(),
-                      HomeScreen(),
-                    ],
+        top: false,
+        child: Row(
+          children: [
+            _SideNav(
+              selectedTab: _currentTab,
+              topInset: Platform.isMacOS ? 40 : 10,
+              onSelect: (tab) {
+                if (_currentTab == tab) {
+                  return;
+                }
+                setState(() {
+                  _currentTab = tab;
+                });
+              },
+              callLogsLabel: l10n.navCallLogs,
+              httpApiLabel: l10n.navHttpApi,
+              notificationTestLabel: l10n.navNotificationTest,
+              settingsLabel: l10n.navSettings,
+              serverRunningLabel: l10n.trayServiceRunning,
+              serverStoppedLabel: l10n.trayServiceNotRunning,
+            ),
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: colorScheme.surface,
+                      child: IndexedStack(
+                        index: _currentTab.index,
+                        children: const [
+                          CallLogPage(),
+                          HttpApiPage(),
+                          NotificationTestPage(),
+                          HomeScreen(),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                  if (topBandHeight > 0)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: topBandHeight,
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: DragToMoveArea(child: SizedBox.expand()),
+                          ),
+                          _WindowControls(brightness: brightness),
+                        ],
+                      ),
+                    ),
+                  if (Platform.isMacOS)
+                    const Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: 28,
+                      child: DragToMoveArea(child: SizedBox.expand()),
+                    ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -86,6 +115,7 @@ class _AppShellState extends State<AppShell> {
 class _SideNav extends StatelessWidget {
   const _SideNav({
     required this.selectedTab,
+    required this.topInset,
     required this.onSelect,
     required this.callLogsLabel,
     required this.httpApiLabel,
@@ -96,6 +126,7 @@ class _SideNav extends StatelessWidget {
   });
 
   final _ShellTab selectedTab;
+  final double topInset;
   final ValueChanged<_ShellTab> onSelect;
   final String callLogsLabel;
   final String httpApiLabel;
@@ -107,47 +138,45 @@ class _SideNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
-    final shellBorder = AppColors.shellBorderFor(brightness);
+    final sidebarBackground = brightness == Brightness.dark
+        ? const Color(0xFF101A2D)
+        : const Color(0xFF5D6882);
+    final dividerColor = Colors.white.withValues(alpha: 0.10);
+    final statusTextColor = Colors.white.withValues(alpha: 0.84);
 
     return Container(
-      width: ShellDimensions.sidebarWidth,
+      width: ShellDimensions.sidebarWidth + 18,
       decoration: BoxDecoration(
-        color: AppColors.sidebarBackgroundFor(brightness),
-        border: Border(right: BorderSide(color: shellBorder)),
+        color: sidebarBackground,
+        border: Border(right: BorderSide(color: dividerColor)),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          ShellDimensions.sidebarHorizontalPadding,
-          ShellDimensions.sidebarTopPadding,
-          ShellDimensions.sidebarHorizontalPadding,
-          ShellDimensions.sidebarBottomPadding,
-        ),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _SideNavBrand(),
-            const SizedBox(height: 14),
+            DragToMoveArea(child: SizedBox(height: topInset)),
             _SideNavItem(
               label: callLogsLabel,
               active: selectedTab == _ShellTab.callLogs,
               icon: Icons.bolt_rounded,
               onTap: () => onSelect(_ShellTab.callLogs),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             _SideNavItem(
               label: httpApiLabel,
               active: selectedTab == _ShellTab.httpApi,
               icon: Icons.menu_book_rounded,
               onTap: () => onSelect(_ShellTab.httpApi),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             _SideNavItem(
               label: notificationTestLabel,
               active: selectedTab == _ShellTab.notificationTest,
               icon: Icons.science_rounded,
               onTap: () => onSelect(_ShellTab.notificationTest),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             _SideNavItem(
               label: settingsLabel,
               active: selectedTab == _ShellTab.settings,
@@ -159,18 +188,20 @@ class _SideNav extends StatelessWidget {
               builder: (context, serverProvider, _) {
                 final isRunning = serverProvider.isRunning;
                 final indicatorColor = isRunning
-                    ? AppColors.successFor(brightness)
-                    : AppColors.errorFor(brightness);
+                    ? const Color(0xFF39D98A)
+                    : const Color(0xFFFF6B6B);
 
                 return Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 10,
+                    horizontal: 12,
+                    vertical: 12,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.panelBackgroundFor(brightness),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: shellBorder),
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.1),
+                    ),
                   ),
                   child: Row(
                     children: [
@@ -189,9 +220,7 @@ class _SideNav extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppTextStyles.labelMd.copyWith(
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onSurfaceVariant,
+                            color: statusTextColor,
                           ),
                         ),
                       ),
@@ -203,6 +232,89 @@ class _SideNav extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _WindowControls extends StatefulWidget {
+  const _WindowControls({required this.brightness});
+
+  final Brightness brightness;
+
+  @override
+  State<_WindowControls> createState() => _WindowControlsState();
+}
+
+class _WindowControlsState extends State<_WindowControls> with WindowListener {
+  bool _isMaximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+    _syncMaximizeState();
+  }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    super.dispose();
+  }
+
+  Future<void> _syncMaximizeState() async {
+    final isMaximized = await windowManager.isMaximized();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _isMaximized = isMaximized;
+    });
+  }
+
+  @override
+  void onWindowMaximize() {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _isMaximized = true;
+    });
+  }
+
+  @override
+  void onWindowUnmaximize() {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _isMaximized = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        WindowCaptionButton.minimize(
+          brightness: widget.brightness,
+          onPressed: () => windowManager.minimize(),
+        ),
+        if (_isMaximized)
+          WindowCaptionButton.unmaximize(
+            brightness: widget.brightness,
+            onPressed: () => windowManager.unmaximize(),
+          )
+        else
+          WindowCaptionButton.maximize(
+            brightness: widget.brightness,
+            onPressed: () => windowManager.maximize(),
+          ),
+        WindowCaptionButton.close(
+          brightness: widget.brightness,
+          onPressed: () => windowManager.close(),
+        ),
+      ],
     );
   }
 }
@@ -222,48 +334,42 @@ class _SideNavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final brightness = Theme.of(context).brightness;
     final foregroundColor = active
-        ? colorScheme.primary
-        : colorScheme.onSurfaceVariant;
+        ? Colors.white
+        : Colors.white.withValues(alpha: 0.82);
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(ShellDimensions.navItemRadius),
+        borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: AnimatedContainer(
           duration: AppAnimation.fast,
           curve: AppAnimation.easeOut,
-          height: ShellDimensions.navItemHeight,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          height: 52,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(ShellDimensions.navItemRadius),
+            borderRadius: BorderRadius.circular(16),
             color: active
-                ? AppColors.sidebarSelectedFor(brightness)
+                ? Colors.white.withValues(alpha: 0.16)
                 : Colors.transparent,
             border: Border.all(
               color: active
-                  ? colorScheme.primary.withValues(alpha: 0.22)
-                  : AppColors.shellBorderFor(brightness),
+                  ? Colors.white.withValues(alpha: 0.18)
+                  : Colors.transparent,
             ),
           ),
           child: Row(
             children: [
-              Icon(
-                icon,
-                color: foregroundColor,
-                size: ShellDimensions.navIconSize,
-              ),
-              const SizedBox(width: 10),
+              Icon(icon, color: foregroundColor, size: 18),
+              const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppTextStyles.bodyMd.copyWith(
-                    fontSize: ShellDimensions.navLabelSize,
+                    fontSize: ShellDimensions.navLabelSize + 2,
                     color: foregroundColor,
                     fontWeight: FontWeight.w600,
                   ),
@@ -272,40 +378,6 @@ class _SideNavItem extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _SideNavBrand extends StatelessWidget {
-  const _SideNavBrand();
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 28,
-      child: Row(
-        children: [
-          Container(
-            width: 18,
-            height: 18,
-            decoration: const BoxDecoration(
-              color: AppColors.primary,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'SNotice',
-              overflow: TextOverflow.ellipsis,
-              style: AppTextStyles.headlineMd.copyWith(
-                fontSize: ShellDimensions.brandLabelSize,
-                color: Theme.of(context).colorScheme.onSurface,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

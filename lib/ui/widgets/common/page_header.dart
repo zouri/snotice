@@ -19,21 +19,23 @@ class PageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return SizedBox(
-      height: ShellDimensions.headerHeight,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(
+        minHeight: ShellDimensions.headerHeight,
+      ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
           ShellDimensions.pagePadding,
-          0,
+          20,
           ShellDimensions.pagePadding,
-          0,
+          20,
         ),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
@@ -61,11 +63,14 @@ class PageHeader extends StatelessWidget {
             ),
             if (trailing != null) ...[
               const SizedBox(width: 12),
-              DefaultTextStyle(
-                style: AppTextStyles.bodySm.copyWith(
-                  color: colorScheme.onSurfaceVariant,
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: DefaultTextStyle(
+                  style: AppTextStyles.bodySm.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                  child: trailing!,
                 ),
-                child: trailing!,
               ),
             ],
           ],

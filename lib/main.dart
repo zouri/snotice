@@ -90,6 +90,7 @@ Map<String, dynamic> _parseWindowArguments(String rawArguments) {
 Future<void> _startMainApp() async {
   if (Platform.isMacOS || Platform.isLinux || Platform.isWindows) {
     await windowManager.ensureInitialized();
+    await _configureMainWindow();
   }
 
   final loggerService = LoggerService();
@@ -175,6 +176,18 @@ Future<void> _startMainApp() async {
       'Server auto-start failed: ${serverProvider.lastError}',
     );
   }
+}
+
+Future<void> _configureMainWindow() async {
+  const windowOptions = WindowOptions(
+    backgroundColor: Colors.transparent,
+    titleBarStyle: TitleBarStyle.hidden,
+  );
+
+  await windowManager.waitUntilReadyToShow(windowOptions, () async {
+    await windowManager.show();
+    await windowManager.focus();
+  });
 }
 
 Future<void> _showMainWindow(LoggerService loggerService) async {

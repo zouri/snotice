@@ -7,6 +7,7 @@ class ShellDimensions {
   static const double sidebarHorizontalPadding = 14;
   static const double sidebarTopPadding = 14;
   static const double sidebarBottomPadding = 14;
+  static const double shellFrameHeight = 44;
   static const double headerHeight = 68;
   static const double headerHorizontalPadding = 2;
   static const double pagePadding = 18;
