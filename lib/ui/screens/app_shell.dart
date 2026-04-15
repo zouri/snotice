@@ -162,21 +162,21 @@ class _SideNav extends StatelessWidget {
               icon: Icons.bolt_rounded,
               onTap: () => onSelect(_ShellTab.callLogs),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 4),
             _SideNavItem(
               label: httpApiLabel,
               active: selectedTab == _ShellTab.httpApi,
               icon: Icons.menu_book_rounded,
               onTap: () => onSelect(_ShellTab.httpApi),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 4),
             _SideNavItem(
               label: notificationTestLabel,
               active: selectedTab == _ShellTab.notificationTest,
               icon: Icons.science_rounded,
               onTap: () => onSelect(_ShellTab.notificationTest),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 4),
             _SideNavItem(
               label: settingsLabel,
               active: selectedTab == _ShellTab.settings,
@@ -346,8 +346,8 @@ class _SideNavItem extends StatelessWidget {
         child: AnimatedContainer(
           duration: AppAnimation.fast,
           curve: AppAnimation.easeOut,
-          height: 52,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          height: 42,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             color: active
@@ -361,15 +361,15 @@ class _SideNavItem extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Icon(icon, color: foregroundColor, size: 18),
-              const SizedBox(width: 12),
+              Icon(icon, color: foregroundColor, size: 16),
+              const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppTextStyles.bodyMd.copyWith(
-                    fontSize: ShellDimensions.navLabelSize + 2,
+                    fontSize: ShellDimensions.navLabelSize,
                     color: foregroundColor,
                     fontWeight: FontWeight.w600,
                   ),
