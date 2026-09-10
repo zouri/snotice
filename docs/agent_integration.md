@@ -141,10 +141,9 @@ standalone `/api/config` HTTP endpoint.
 
 ## Option C: Hook/Notify Adapter Script
 
-Script path:
+CLI path:
 
-- `scripts/agent_notify.py`
-- `scripts/install_agent_hooks.py`
+- `scripts/snotice.py`
 
 What it does:
 
@@ -153,19 +152,19 @@ What it does:
 - maps the event into a SNotice request
 - forwards to `POST /api/notify`
 - stores the raw upstream payload in `payload.raw`
+- can also install/remove/check managed hook integrations
+- can also bridge Claude `PreToolUse:Bash` approvals into `POST /api/approval/request`
 
 Quick examples:
 
 ```bash
-python3 scripts/agent_notify.py \
-  --agent claude \
+snotice notify --agent claude \
   --dry-run \
   --input-json '{"hook_event_name":"Notification","message":"Permission required"}'
 ```
 
 ```bash
-python3 scripts/agent_notify.py \
-  --agent codex \
+snotice notify --agent codex \
   --dry-run \
   --input-json '{"event":"task_completed","message":"Build finished"}'
 ```
@@ -173,19 +172,19 @@ python3 scripts/agent_notify.py \
 Automatic install:
 
 ```bash
-python3 scripts/install_agent_hooks.py install
+python3 scripts/snotice.py install-hooks
 ```
 
 Check current install status:
 
 ```bash
-python3 scripts/install_agent_hooks.py status
+python3 scripts/snotice.py hooks-status
 ```
 
 Remove managed integrations:
 
 ```bash
-python3 scripts/install_agent_hooks.py uninstall
+python3 scripts/snotice.py uninstall-hooks
 ```
 
 Default mapping:

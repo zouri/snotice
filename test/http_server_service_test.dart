@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:snotice_new/models/app_config.dart';
+import 'package:snotice_new/models/approval_request.dart';
+import 'package:snotice_new/services/approval_service.dart';
 import 'package:snotice_new/models/notification_request.dart';
 import 'package:snotice_new/services/flash_overlay_service.dart';
 import 'package:snotice_new/services/http_server_service.dart';
@@ -20,6 +22,20 @@ class _FakeNotificationService extends NotificationService {
   Future<void> showNotification(NotificationRequest request) async {
     callCount++;
     lastRequest = request;
+  }
+}
+
+class _FakeFlashOverlayService extends FlashOverlayService {
+  _FakeFlashOverlayService(super.logger);
+
+  int approvalDialogCount = 0;
+
+  @override
+  Future<void> showApprovalDialog({
+    required ApprovalRequest request,
+    required String responseUrl,
+  }) async {
+    approvalDialogCount++;
   }
 }
 
@@ -64,7 +80,7 @@ Future<_HttpResult> _postPath({
       path,
     );
     request.headers.set(HttpHeaders.contentTypeHeader, contentType);
-    request.write(body);
+    request.add(utf8.encode(body));
 
     final response = await request.close();
     final responseBody = await utf8.decoder.bind(response).join();
@@ -103,16 +119,25 @@ void main() {
   group('HttpServerService /api/notify validation', () {
     late LoggerService logger;
     late _FakeNotificationService notificationService;
+    late ApprovalService approvalService;
+    late _FakeFlashOverlayService flashOverlayService;
     late HttpServerService serverService;
     late int port;
 
     setUp(() async {
       logger = LoggerService();
       notificationService = _FakeNotificationService(logger);
+      flashOverlayService = _FakeFlashOverlayService(logger);
       port = await _reserveLocalPort();
+      approvalService = ApprovalService(
+        logger,
+        flashOverlayService,
+        port: port,
+      );
 
       serverService = HttpServerService(
         notificationService: notificationService,
+        approvalService: approvalService,
         logger: logger,
         config: AppConfig(port: port),
       );
@@ -314,16 +339,25 @@ void main() {
   group('HttpServerService /api/mcp', () {
     late LoggerService logger;
     late _FakeNotificationService notificationService;
+    late ApprovalService approvalService;
+    late _FakeFlashOverlayService flashOverlayService;
     late HttpServerService serverService;
     late int port;
 
     setUp(() async {
       logger = LoggerService();
       notificationService = _FakeNotificationService(logger);
+      flashOverlayService = _FakeFlashOverlayService(logger);
       port = await _reserveLocalPort();
+      approvalService = ApprovalService(
+        logger,
+        flashOverlayService,
+        port: port,
+      );
 
       serverService = HttpServerService(
         notificationService: notificationService,
+        approvalService: approvalService,
         logger: logger,
         config: AppConfig(port: port),
       );
@@ -443,6 +477,123 @@ void main() {
         result.body['result']['structuredContent']['body']['config']['port'],
         port,
       );
+    });
+  });
+
+  group('HttpServerService approval API', () {
+    late LoggerService logger;
+    late _FakeNotificationService notificationService;
+    late ApprovalService approvalService;
+    late _FakeFlashOverlayService flashOverlayService;
+    late HttpServerService serverService;
+    late int port;
+
+    setUp(() async {
+      logger = LoggerService();
+      notificationService = _FakeNotificationService(logger);
+      flashOverlayService = _FakeFlashOverlayService(logger);
+      port = await _reserveLocalPort();
+      approvalService = ApprovalService(
+        logger,
+        flashOverlayService,
+        port: port,
+      );
+
+      serverService = HttpServerService(
+        notificationService: notificationService,
+        approvalService: approvalService,
+        logger: logger,
+        config: AppConfig(port: port),
+      );
+
+      await serverService.start();
+    });
+
+    tearDown(() async {
+      if (serverService.isRunning) {
+        await serverService.stop();
+      }
+    });
+
+    test('approval request blocks until allow decision arrives', () async {
+      final requestFuture = _postPath(
+        port: port,
+        path: '/api/approval/request',
+        body: jsonEncode({
+          'requestId': 'approval-1',
+          'agent': 'claude',
+          'toolName': 'Bash',
+          'command': 'flutter test',
+          'cwd': '/tmp/demo',
+          'title': '[Claude] 命令审批请求',
+          'message': 'Claude 需要你的确认后才能继续执行这条 Bash 命令。',
+        }),
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(approvalService.pendingCount, 1);
+
+      final respondResult = await _postPath(
+        port: port,
+        path: '/api/approval/respond',
+        body: jsonEncode({'requestId': 'approval-1', 'decision': 'allow'}),
+      );
+
+      expect(respondResult.statusCode, 200);
+      expect(respondResult.body['decision'], 'allow');
+
+      final requestResult = await requestFuture;
+      expect(requestResult.statusCode, 200);
+      expect(requestResult.body['decision'], 'allow');
+      expect(approvalService.pendingCount, 0);
+    });
+
+    test('later keeps approval request pending until deny', () async {
+      var completed = false;
+      final requestFuture =
+          _postPath(
+            port: port,
+            path: '/api/approval/request',
+            body: jsonEncode({
+              'requestId': 'approval-2',
+              'agent': 'claude',
+              'toolName': 'Bash',
+              'command': 'ls',
+              'cwd': '/tmp/demo',
+              'title': '[Claude] 命令审批请求',
+              'message': 'Claude 需要你的确认后才能继续执行这条 Bash 命令。',
+            }),
+          ).then((result) {
+            completed = true;
+            return result;
+          });
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(approvalService.pendingCount, 1);
+
+      final laterResult = await _postPath(
+        port: port,
+        path: '/api/approval/respond',
+        body: jsonEncode({'requestId': 'approval-2', 'decision': 'later'}),
+      );
+
+      expect(laterResult.statusCode, 200);
+      expect(laterResult.body['pending'], true);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(completed, isFalse);
+      expect(approvalService.pendingCount, 1);
+
+      final denyResult = await _postPath(
+        port: port,
+        path: '/api/approval/respond',
+        body: jsonEncode({'requestId': 'approval-2', 'decision': 'deny'}),
+      );
+
+      expect(denyResult.statusCode, 200);
+      final requestResult = await requestFuture;
+      expect(requestResult.body['decision'], 'deny');
+      expect(completed, isTrue);
+      expect(approvalService.pendingCount, 0);
     });
   });
 }

@@ -6,8 +6,11 @@ import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_router/shelf_router.dart';
 
 import '../models/app_config.dart';
+import '../models/approval_decision.dart';
+import '../models/approval_request.dart';
 import '../models/notification_request.dart';
 import '../utils/response_util.dart';
+import 'approval_service.dart';
 import 'logger_service.dart';
 import 'notification_service.dart';
 
@@ -17,6 +20,7 @@ class HttpServerService {
   static const String _mcpServerVersion = '0.1.0';
 
   final NotificationService _notificationService;
+  final ApprovalService _approvalService;
   final LoggerService _logger;
   final JsonEncoder _prettyJson = const JsonEncoder.withIndent('  ');
   HttpServer? _server;
@@ -25,9 +29,11 @@ class HttpServerService {
 
   HttpServerService({
     required NotificationService notificationService,
+    required ApprovalService approvalService,
     required LoggerService logger,
     required AppConfig config,
   }) : _notificationService = notificationService,
+       _approvalService = approvalService,
        _logger = logger,
        _config = config;
 
@@ -44,6 +50,8 @@ class HttpServerService {
       final router = Router()
         ..get('/api/status', _handleStatus)
         ..post('/api/notify', _handleNotify)
+        ..post('/api/approval/request', _handleApprovalRequest)
+        ..post('/api/approval/respond', _handleApprovalRespond)
         ..post('/api/mcp', _handleMcp)
         ..all('/<ignored|.*>', _handleNotFound);
 
@@ -80,6 +88,7 @@ class HttpServerService {
   void updateConfig(AppConfig config) {
     _config = config;
     _notificationService.updateConfig(config);
+    _approvalService.updatePort(config.port);
   }
 
   Middleware _corsMiddleware() {
@@ -120,6 +129,84 @@ class HttpServerService {
   Future<Response> _handleStatus(Request request) async {
     _logger.request('GET /api/status');
     return _jsonResponse(200, _statusBody());
+  }
+
+  Future<Response> _handleApprovalRequest(Request request) async {
+    try {
+      final body = await request.readAsString();
+      final decoded = jsonDecode(body);
+      final json = _asJsonObject(decoded);
+      if (json == null) {
+        return ResponseUtil.badRequest('Request body must be a JSON object.');
+      }
+
+      final approvalRequest = ApprovalRequest.fromJson(json);
+      final validationErrors = approvalRequest.validate();
+      _logger.request(
+        'POST /api/approval/request',
+        data: approvalRequest.toJson(),
+      );
+
+      if (validationErrors.isNotEmpty) {
+        return _jsonResponse(400, {
+          'success': false,
+          'error': 'Invalid approval request.',
+          'validationErrors': validationErrors,
+        });
+      }
+
+      final decision = await _approvalService.requestApproval(approvalRequest);
+      return _jsonResponse(200, {
+        'success': true,
+        'requestId': approvalRequest.requestId,
+        'decision': decision.decision.value,
+        'decidedAt': decision.decidedAt.toIso8601String(),
+      });
+    } on FormatException {
+      return ResponseUtil.badRequest('Request body must be valid JSON.');
+    }
+  }
+
+  Future<Response> _handleApprovalRespond(Request request) async {
+    try {
+      final body = await request.readAsString();
+      final decoded = jsonDecode(body);
+      final json = _asJsonObject(decoded);
+      if (json == null) {
+        return ResponseUtil.badRequest('Request body must be a JSON object.');
+      }
+
+      final decision = ApprovalDecision.fromJson(json);
+      final validationErrors = decision.validate();
+      _logger.request('POST /api/approval/respond', data: decision.toJson());
+
+      if (validationErrors.isNotEmpty) {
+        return _jsonResponse(400, {
+          'success': false,
+          'error': 'Invalid approval response.',
+          'validationErrors': validationErrors,
+        });
+      }
+
+      final found = await _approvalService.respond(decision);
+      if (!found) {
+        return _jsonResponse(404, {
+          'success': false,
+          'error': 'Approval request not found.',
+        });
+      }
+
+      final isPending = decision.decision == ApprovalOption.later;
+      return _jsonResponse(200, {
+        'success': true,
+        'requestId': decision.requestId,
+        'decision': decision.decision.value,
+        'pending': isPending,
+        'resolved': !isPending,
+      });
+    } on FormatException {
+      return ResponseUtil.badRequest('Request body must be valid JSON.');
+    }
   }
 
   Future<Response> _handleMcp(Request request) async {

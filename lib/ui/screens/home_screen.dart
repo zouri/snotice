@@ -3,8 +3,10 @@ import 'package:provider/provider.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../models/app_config.dart';
+import '../../models/approval_request.dart';
 import '../../providers/config_provider.dart';
 import '../../providers/server_provider.dart';
+import '../../services/approval_service.dart';
 import '../../services/config_service.dart';
 import '../../services/startup_service.dart';
 import '../../theme/app_colors.dart';
@@ -262,7 +264,7 @@ class _HomeScreenState extends State<HomeScreen> {
               builder: (context, constraints) {
                 final isWide = constraints.maxWidth >= 1120;
                 final leftColumn = _buildMainColumn(serverProvider);
-                final rightColumn = _buildSideColumn(serverProvider, isZh);
+                final rightColumn = _buildSideColumn(isZh);
 
                 if (!isWide) {
                   return ListView(
@@ -397,8 +399,16 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
   }
 
-  List<Widget> _buildSideColumn(ServerProvider serverProvider, bool isZh) {
+  List<Widget> _buildSideColumn(bool isZh) {
+    final approvalService = context.watch<ApprovalService>();
+
     return [
+      _PendingApprovalsCard(
+        approvals: approvalService.pendingApprovals,
+        isZh: isZh,
+        onReopen: approvalService.reopenApproval,
+      ),
+      const SizedBox(height: ShellDimensions.sectionGap),
       const ThemeSettingsCard(),
       const SizedBox(height: ShellDimensions.sectionGap),
       const LanguageSettingsCard(),
@@ -418,6 +428,137 @@ class _HomeScreenState extends State<HomeScreen> {
         highlighted: true,
       ),
     ];
+  }
+}
+
+class _PendingApprovalsCard extends StatelessWidget {
+  const _PendingApprovalsCard({
+    required this.approvals,
+    required this.isZh,
+    required this.onReopen,
+  });
+
+  final List<ApprovalRequest> approvals;
+  final bool isZh;
+  final Future<bool> Function(String requestId) onReopen;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final pendingCount = approvals.length;
+
+    return Card(
+      color: pendingCount > 0
+          ? AppColors.primaryContainer.withValues(alpha: 0.45)
+          : null,
+      child: Padding(
+        padding: const EdgeInsets.all(ShellDimensions.cardPadding),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isZh ? '待审批请求' : 'Pending Approvals',
+              style: AppTextStyles.cardTitle.copyWith(
+                color: colorScheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              pendingCount == 0
+                  ? (isZh
+                        ? '当前没有等待处理的 Claude 命令审批请求。'
+                        : 'No Claude command approvals are waiting right now.')
+                  : (isZh
+                        ? '当前有 $pendingCount 条 Claude 命令审批正在等待处理。'
+                        : '$pendingCount Claude command approval request${pendingCount == 1 ? '' : 's'} waiting for review.'),
+              style: AppTextStyles.bodySm.copyWith(
+                color: colorScheme.onSurfaceVariant,
+                height: 1.45,
+              ),
+            ),
+            if (approvals.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              for (final approval in approvals) ...[
+                _PendingApprovalTile(
+                  approval: approval,
+                  isZh: isZh,
+                  onReopen: onReopen,
+                ),
+                if (approval != approvals.last) const SizedBox(height: 10),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PendingApprovalTile extends StatelessWidget {
+  const _PendingApprovalTile({
+    required this.approval,
+    required this.isZh,
+    required this.onReopen,
+  });
+
+  final ApprovalRequest approval;
+  final bool isZh;
+  final Future<bool> Function(String requestId) onReopen;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colorScheme.surface.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            approval.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyles.bodyMd.copyWith(color: colorScheme.onSurface),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            approval.command,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyles.bodySm.copyWith(
+              color: colorScheme.onSurfaceVariant,
+              fontFamily: 'monospace',
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            approval.cwd,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyles.captionMd.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+              onPressed: () {
+                onReopen(approval.requestId);
+              },
+              icon: const Icon(Icons.open_in_new_rounded, size: 18),
+              label: Text(isZh ? '重新打开' : 'Reopen'),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

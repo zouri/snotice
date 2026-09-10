@@ -361,9 +361,9 @@ def map_event_to_notification(
     return payload
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     try:
         raw_payload = read_input_payload(args)

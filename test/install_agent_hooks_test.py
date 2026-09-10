@@ -27,10 +27,21 @@ class InstallAgentHooksTest(unittest.TestCase):
     def test_claude_install_and_uninstall(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp)
-            script = home / "agent_notify.py"
-            script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            notify_script = home / "agent_notify.py"
+            approval_script = home / "agent_approval.py"
+            notify_script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            approval_script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
 
-            install_result = installer.install_claude(home, script, "127.0.0.1", 8642, False)
+            install_result = installer.install_claude(
+                home,
+                "snotice",
+                notify_script,
+                approval_script,
+                "127.0.0.1",
+                8642,
+                "python3",
+                False,
+            )
             self.assertEqual(install_result.status, "installed")
 
             settings_path = installer.claude_path(home)
@@ -38,11 +49,32 @@ class InstallAgentHooksTest(unittest.TestCase):
             self.assertIn("hooks", data)
             self.assertIn("Notification", data["hooks"])
             self.assertIn("Stop", data["hooks"])
+            self.assertIn("PreToolUse", data["hooks"])
+            pre_tool_hooks = data["hooks"]["PreToolUse"][0]["hooks"][0]
+            self.assertEqual(data["hooks"]["PreToolUse"][0]["matcher"], "Bash")
+            self.assertEqual(pre_tool_hooks["timeout"], 3600)
+            self.assertIn("snotice approval", pre_tool_hooks["command"])
 
-            status_result = installer.claude_status(home, script, "127.0.0.1", 8642)
+            status_result = installer.claude_status(
+                home,
+                "snotice",
+                notify_script,
+                approval_script,
+                "127.0.0.1",
+                8642,
+                "python3",
+            )
             self.assertEqual(status_result.status, "installed")
 
-            uninstall_result = installer.uninstall_claude(home, script, "127.0.0.1", 8642)
+            uninstall_result = installer.uninstall_claude(
+                home,
+                "snotice",
+                notify_script,
+                approval_script,
+                "127.0.0.1",
+                8642,
+                "python3",
+            )
             self.assertEqual(uninstall_result.status, "removed")
 
             cleaned = json.loads(settings_path.read_text(encoding="utf-8"))
@@ -58,12 +90,28 @@ class InstallAgentHooksTest(unittest.TestCase):
             config_path.parent.mkdir(parents=True, exist_ok=True)
             config_path.write_text('notify = ["python3", "/tmp/other.py"]\n', encoding="utf-8")
 
-            result = installer.install_codex(home, script, "127.0.0.1", 8642, False)
+            result = installer.install_codex(
+                home,
+                "snotice",
+                script,
+                "127.0.0.1",
+                8642,
+                "python3",
+                False,
+            )
             self.assertEqual(result.status, "conflict")
 
-            forced = installer.install_codex(home, script, "127.0.0.1", 8642, True)
+            forced = installer.install_codex(
+                home,
+                "snotice",
+                script,
+                "127.0.0.1",
+                8642,
+                "python3",
+                True,
+            )
             self.assertEqual(forced.status, "installed")
-            self.assertIn(str(script), config_path.read_text(encoding="utf-8"))
+            self.assertIn('"snotice"', config_path.read_text(encoding="utf-8"))
 
     def test_opencode_install_and_uninstall(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -71,17 +119,39 @@ class InstallAgentHooksTest(unittest.TestCase):
             script = home / "agent_notify.py"
             script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
 
-            install_result = installer.install_opencode(home, script, "127.0.0.1", 8642, False)
+            install_result = installer.install_opencode(
+                home,
+                "snotice",
+                script,
+                "127.0.0.1",
+                8642,
+                "python3",
+                False,
+            )
             self.assertEqual(install_result.status, "installed")
 
             plugin_path = installer.opencode_plugin_path(home)
             self.assertTrue(plugin_path.exists())
             self.assertIn(installer.MANAGED_MARKER, plugin_path.read_text(encoding="utf-8"))
 
-            status_result = installer.opencode_status(home, script, "127.0.0.1", 8642)
+            status_result = installer.opencode_status(
+                home,
+                "snotice",
+                script,
+                "127.0.0.1",
+                8642,
+                "python3",
+            )
             self.assertEqual(status_result.status, "installed")
 
-            uninstall_result = installer.uninstall_opencode(home, script, "127.0.0.1", 8642)
+            uninstall_result = installer.uninstall_opencode(
+                home,
+                "snotice",
+                script,
+                "127.0.0.1",
+                8642,
+                "python3",
+            )
             self.assertEqual(uninstall_result.status, "removed")
             self.assertFalse(plugin_path.exists())
 

@@ -5,6 +5,7 @@ import 'package:snotice_new/l10n/app_localizations.dart';
 import 'package:snotice_new/models/app_config.dart';
 import 'package:snotice_new/providers/config_provider.dart';
 import 'package:snotice_new/providers/server_provider.dart';
+import 'package:snotice_new/services/approval_service.dart';
 import 'package:snotice_new/services/flash_overlay_service.dart';
 import 'package:snotice_new/services/http_server_service.dart';
 import 'package:snotice_new/services/logger_service.dart';
@@ -13,12 +14,18 @@ import 'package:snotice_new/ui/screens/notification_test_page.dart';
 
 Widget _buildTestApp({required Locale locale, required AppConfig config}) {
   final logger = LoggerService();
+  final flashOverlayService = FlashOverlayService(logger);
   final serverProvider = ServerProvider(
     HttpServerService(
       notificationService: NotificationService(
         logger,
-        FlashOverlayService(logger),
+        flashOverlayService,
         config,
+      ),
+      approvalService: ApprovalService(
+        logger,
+        flashOverlayService,
+        port: config.port,
       ),
       logger: logger,
       config: config,

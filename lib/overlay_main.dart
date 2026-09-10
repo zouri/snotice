@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'models/approval_decision.dart';
 import 'utils/color_value_utils.dart';
 
 void overlayMain(List<String> args) async {
@@ -13,12 +15,30 @@ void overlayMain(List<String> args) async {
 
   final controller = await WindowController.fromCurrentEngine();
   final arguments = _parseArguments(controller.arguments);
+  final windowType =
+      _parseString(arguments['windowType'])?.toLowerCase() ?? 'flash';
+
+  if (windowType == 'approval') {
+    await _configureOverlayWindow(windowType: windowType, effect: 'approval');
+    runApp(
+      ApprovalOverlayApp(
+        requestId: _parseString(arguments['requestId']) ?? '',
+        title: _parseString(arguments['title']) ?? 'Claude 命令审批',
+        message: _parseString(arguments['message']) ?? 'Claude 正在等待你批准执行命令。',
+        command: _parseString(arguments['command']) ?? '',
+        cwd: _parseString(arguments['cwd']) ?? '',
+        responseUrl: _parseString(arguments['responseUrl']) ?? '',
+        options: _parseDecisionOptions(arguments['options']),
+      ),
+    );
+    return;
+  }
 
   final effect = _parseString(arguments['effect'])?.toLowerCase() ?? 'full';
   final color = _parseString(arguments['color']) ?? '#FF0000';
   final duration = _parseInt(arguments['duration']) ?? 500;
 
-  await _configureOverlayWindow(effect: effect);
+  await _configureOverlayWindow(windowType: windowType, effect: effect);
 
   if (effect == 'barrage') {
     final text = _parseString(arguments['text'])?.trim() ?? '';
@@ -99,7 +119,47 @@ String? _parseString(dynamic value) {
   return value.toString();
 }
 
-Future<void> _configureOverlayWindow({required String effect}) async {
+List<ApprovalOption> _parseDecisionOptions(dynamic value) {
+  if (value is! List) {
+    return ApprovalOption.values;
+  }
+
+  final options = value
+      .map((item) => ApprovalOption.tryParse(_parseString(item)))
+      .whereType<ApprovalOption>()
+      .toList();
+  return options.isEmpty ? ApprovalOption.values : options;
+}
+
+Future<void> _configureOverlayWindow({
+  required String windowType,
+  required String effect,
+}) async {
+  if (windowType == 'approval') {
+    const windowOptions = WindowOptions(
+      size: Size(760, 520),
+      minimumSize: Size(640, 420),
+      backgroundColor: Colors.transparent,
+      skipTaskbar: true,
+      titleBarStyle: TitleBarStyle.hidden,
+      alwaysOnTop: true,
+    );
+
+    await windowManager.waitUntilReadyToShow(windowOptions, () async {
+      await windowManager.setSkipTaskbar(true);
+      await windowManager.setAlwaysOnTop(true);
+      await windowManager.setFullScreen(false);
+      await windowManager.setMinimumSize(const Size(640, 420));
+      await windowManager.setSize(const Size(760, 520));
+      await windowManager.center();
+      await windowManager.setOpacity(1.0);
+      await windowManager.setIgnoreMouseEvents(false);
+      await windowManager.show();
+      await windowManager.focus();
+    });
+    return;
+  }
+
   const windowOptions = WindowOptions(
     backgroundColor: Colors.transparent,
     skipTaskbar: true,
@@ -128,6 +188,33 @@ Future<void> _configureOverlayWindow({required String effect}) async {
   });
 }
 
+Future<void> submitApprovalDecision({
+  required String responseUrl,
+  required String requestId,
+  required ApprovalOption decision,
+}) async {
+  final client = HttpClient();
+  try {
+    final uri = Uri.parse(responseUrl);
+    final request = await client.postUrl(uri);
+    request.headers.contentType = ContentType.json;
+    request.write(
+      jsonEncode({'requestId': requestId, 'decision': decision.value}),
+    );
+
+    final response = await request.close();
+    final body = await utf8.decoder.bind(response).join();
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw HttpException(
+        'Approval response failed: ${response.statusCode} $body',
+        uri: uri,
+      );
+    }
+  } finally {
+    client.close(force: true);
+  }
+}
+
 class FlashOverlayApp extends StatelessWidget {
   const FlashOverlayApp({
     super.key,
@@ -143,6 +230,321 @@ class FlashOverlayApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       home: FlashOverlayScreen(color: color, duration: duration),
+    );
+  }
+}
+
+class ApprovalOverlayApp extends StatelessWidget {
+  const ApprovalOverlayApp({
+    super.key,
+    required this.requestId,
+    required this.title,
+    required this.message,
+    required this.command,
+    required this.cwd,
+    required this.responseUrl,
+    required this.options,
+  });
+
+  final String requestId;
+  final String title;
+  final String message;
+  final String command;
+  final String cwd;
+  final String responseUrl;
+  final List<ApprovalOption> options;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF3458E6)),
+        useMaterial3: true,
+      ),
+      home: ApprovalOverlayScreen(
+        requestId: requestId,
+        title: title,
+        message: message,
+        command: command,
+        cwd: cwd,
+        responseUrl: responseUrl,
+        options: options,
+      ),
+    );
+  }
+}
+
+class ApprovalOverlayScreen extends StatefulWidget {
+  const ApprovalOverlayScreen({
+    super.key,
+    required this.requestId,
+    required this.title,
+    required this.message,
+    required this.command,
+    required this.cwd,
+    required this.responseUrl,
+    required this.options,
+  });
+
+  final String requestId;
+  final String title;
+  final String message;
+  final String command;
+  final String cwd;
+  final String responseUrl;
+  final List<ApprovalOption> options;
+
+  @override
+  State<ApprovalOverlayScreen> createState() => _ApprovalOverlayScreenState();
+}
+
+class _ApprovalOverlayScreenState extends State<ApprovalOverlayScreen> {
+  bool _submitting = false;
+  String? _errorMessage;
+
+  Future<void> _handleDecision(ApprovalOption decision) async {
+    if (_submitting) {
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _errorMessage = null;
+    });
+
+    try {
+      await submitApprovalDecision(
+        responseUrl: widget.responseUrl,
+        requestId: widget.requestId,
+        decision: decision,
+      );
+      await _closeOverlayWindow();
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _submitting = false;
+        _errorMessage = '提交审批结果失败：$e';
+      });
+    }
+  }
+
+  Future<void> _closeOverlayWindow() async {
+    try {
+      await windowManager.close();
+    } catch (_) {
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      backgroundColor: const Color(0x12000000),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: ApprovalDialogCard(
+              title: widget.title,
+              message: widget.message,
+              command: widget.command,
+              cwd: widget.cwd,
+              options: widget.options,
+              isSubmitting: _submitting,
+              errorMessage: _errorMessage,
+              onDecision: _handleDecision,
+              backgroundColor: colorScheme.surface,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ApprovalDialogCard extends StatelessWidget {
+  const ApprovalDialogCard({
+    super.key,
+    required this.title,
+    required this.message,
+    required this.command,
+    required this.cwd,
+    required this.options,
+    required this.isSubmitting,
+    required this.onDecision,
+    this.errorMessage,
+    this.backgroundColor,
+  });
+
+  final String title;
+  final String message;
+  final String command;
+  final String cwd;
+  final List<ApprovalOption> options;
+  final bool isSubmitting;
+  final String? errorMessage;
+  final ValueChanged<ApprovalOption> onDecision;
+  final Color? backgroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Card(
+      elevation: 18,
+      color: backgroundColor,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(
+                    Icons.gpp_maybe_rounded,
+                    color: Color(0xFFF59E0B),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        message,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            _ApprovalDetailBlock(label: '命令', value: command, monospace: true),
+            const SizedBox(height: 12),
+            _ApprovalDetailBlock(label: '工作目录', value: cwd, monospace: true),
+            if (errorMessage != null && errorMessage!.trim().isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text(
+                errorMessage!,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: colorScheme.error),
+              ),
+            ],
+            const SizedBox(height: 20),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: options.map((option) {
+                final label = switch (option) {
+                  ApprovalOption.allow => '同意',
+                  ApprovalOption.deny => '拒绝',
+                  ApprovalOption.later => '稍后',
+                };
+
+                if (option == ApprovalOption.allow) {
+                  return FilledButton.icon(
+                    onPressed: isSubmitting ? null : () => onDecision(option),
+                    icon: const Icon(Icons.check_rounded),
+                    label: Text(label),
+                  );
+                }
+
+                if (option == ApprovalOption.deny) {
+                  return FilledButton.tonalIcon(
+                    onPressed: isSubmitting ? null : () => onDecision(option),
+                    icon: const Icon(Icons.close_rounded),
+                    label: Text(label),
+                  );
+                }
+
+                return OutlinedButton.icon(
+                  onPressed: isSubmitting ? null : () => onDecision(option),
+                  icon: const Icon(Icons.schedule_rounded),
+                  label: Text(label),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ApprovalDetailBlock extends StatelessWidget {
+  const _ApprovalDetailBlock({
+    required this.label,
+    required this.value,
+    this.monospace = false,
+  });
+
+  final String label;
+  final String value;
+  final bool monospace;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.52),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.72),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 6),
+            SelectableText(
+              value,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                fontFamily: monospace ? 'Menlo' : null,
+                height: 1.45,
+                color: colorScheme.onSurface,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

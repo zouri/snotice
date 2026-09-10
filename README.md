@@ -191,19 +191,17 @@ python3 skills/snotice-agent/scripts/snotice_call.py notify --title "Build Done"
 
 ### 3) Hook/Notify Adapter for Claude Code, Codex, OpenCode
 
-This repo also includes a lightweight adapter script:
+This repo also includes a unified CLI:
 
-- `scripts/agent_notify.py`
-- `scripts/install_agent_hooks.py`
+- `scripts/snotice.py`
 
-It accepts hook payloads from agent CLIs, normalizes them, and forwards them
-to `POST /api/notify`.
+It can install hooks, forward agent events into `POST /api/notify`, and send
+Claude Bash approval requests into `POST /api/approval/request`.
 
 Quick dry-run example:
 
 ```bash
-python3 scripts/agent_notify.py \
-  --agent codex \
+snotice notify --agent codex \
   --dry-run \
   --input-json '{"event":"task_completed","message":"Build finished"}'
 ```
@@ -217,7 +215,7 @@ Integration guides:
 One-command install:
 
 ```bash
-python3 scripts/install_agent_hooks.py install
+python3 scripts/snotice.py install-hooks
 ```
 
 ## Documentation

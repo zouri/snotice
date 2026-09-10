@@ -11,11 +11,10 @@ SNotice.
    curl http://127.0.0.1:8642/api/status
    ```
 
-2. Verify the adapter script:
+2. Verify the unified CLI:
 
    ```bash
-   python3 /Users/sun/Src/snotice_new/scripts/agent_notify.py \
-     --agent opencode \
+   python3 /Users/sun/Src/snotice_new/scripts/snotice.py notify --agent opencode \
      --dry-run \
      --input-json '{"event":{"type":"session.idle","message":"Task finished"}}'
    ```
@@ -23,7 +22,7 @@ SNotice.
 ## One-command install
 
 ```bash
-python3 /Users/sun/Src/snotice_new/scripts/install_agent_hooks.py install --agent opencode
+python3 /Users/sun/Src/snotice_new/scripts/snotice.py install-hooks --agent opencode
 ```
 
 ## Suggested plugin
@@ -32,8 +31,6 @@ Create `~/.config/opencode/plugins/snotice-notify.js`:
 
 ```js
 export default async function snoticeNotify({ $ }) {
-  const script = "/Users/sun/Src/snotice_new/scripts/agent_notify.py";
-
   return {
     event: async ({ event }) => {
       if (!["session.idle", "session.error", "permission.asked"].includes(event.type)) {
@@ -52,7 +49,7 @@ export default async function snoticeNotify({ $ }) {
         }
       };
 
-      await $`python3 ${script} --agent opencode --input-json ${JSON.stringify(payload)}`;
+      await $`snotice notify --agent opencode --input-json ${JSON.stringify(payload)}`;
     }
   };
 }

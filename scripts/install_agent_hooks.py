@@ -36,7 +36,11 @@ def repo_root() -> Path:
 
 
 def default_adapter_script() -> Path:
-    return repo_root() / "scripts" / "agent_notify.py"
+    return repo_root() / "scripts" / "snotice.py"
+
+
+def default_approval_script() -> Path:
+    return repo_root() / "scripts" / "agent_approval.py"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -62,7 +66,12 @@ def build_parser() -> argparse.ArgumentParser:
         cmd.add_argument(
             "--script-path",
             default=str(default_adapter_script()),
-            help="Absolute path to scripts/agent_notify.py",
+            help="Absolute path to scripts/snotice.py",
+        )
+        cmd.add_argument(
+            "--approval-script-path",
+            default=str(default_approval_script()),
+            help="Absolute path to scripts/agent_approval.py",
         )
         cmd.add_argument(
             "--bin-dir",
@@ -230,6 +239,39 @@ def json_command(
     del script_path, python_executable
     command = [
         command_name,
+        "notify",
+        "--agent",
+        agent,
+        "--host",
+        host,
+        "--port",
+        str(port),
+    ]
+    if os.name == "nt":
+        return subprocess.list2cmdline(command)
+    return shlex.join(command)
+
+
+def python_script_command(
+    script_path: Path,
+    python_executable: str,
+    *extra_args: str,
+) -> str:
+    command = [python_executable, str(script_path), *extra_args]
+    if os.name == "nt":
+        return subprocess.list2cmdline(command)
+    return shlex.join(command)
+
+
+def approval_bridge_command(
+    command_name: str,
+    agent: str,
+    host: str,
+    port: int,
+) -> str:
+    command = [
+        command_name,
+        "approval",
         "--agent",
         agent,
         "--host",
@@ -252,6 +294,7 @@ def codex_notify_list(
     del script_path, python_executable
     return [
         command_name,
+        "notify",
         "--agent",
         "codex",
         "--host",
@@ -361,11 +404,13 @@ def normalize_hook_entries(value: Any) -> list[dict[str, Any]]:
 def managed_claude_entries(
     command_name: str,
     script_path: Path,
+    approval_script_path: Path,
     host: str,
     port: int,
     python_executable: str,
 ) -> dict[str, list[dict[str, Any]]]:
-    command = json_command(
+    del approval_script_path
+    notify_command = json_command(
         command_name,
         script_path,
         "claude",
@@ -373,16 +418,34 @@ def managed_claude_entries(
         port,
         python_executable,
     )
+    approval_command = approval_bridge_command(
+        command_name,
+        "claude",
+        host,
+        port,
+    )
     return {
         "Notification": [
             {
                 "matcher": "permission_prompt",
-                "hooks": [{"type": "command", "command": command}],
+                "hooks": [{"type": "command", "command": notify_command}],
             }
         ],
         "Stop": [
             {
-                "hooks": [{"type": "command", "command": command}],
+                "hooks": [{"type": "command", "command": notify_command}],
+            }
+        ],
+        "PreToolUse": [
+            {
+                "matcher": "Bash",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": approval_command,
+                        "timeout": 3600,
+                    }
+                ],
             }
         ],
     }
@@ -416,7 +479,7 @@ def is_managed_claude_entry(entry: dict[str, Any], command_name: str) -> bool:
     if not command:
         return False
     if "--agent claude" not in command:
-        return False
+        return "agent_approval.py" in command
     if "agent_notify.py" in command:
         return True
     try:
@@ -432,6 +495,7 @@ def install_claude(
     home: Path,
     command_name: str,
     script_path: Path,
+    approval_script_path: Path,
     host: str,
     port: int,
     python_executable: str,
@@ -448,6 +512,7 @@ def install_claude(
     managed = managed_claude_entries(
         command_name,
         script_path,
+        approval_script_path,
         host,
         port,
         python_executable,
@@ -496,6 +561,7 @@ def uninstall_claude(
     home: Path,
     command_name: str,
     script_path: Path,
+    approval_script_path: Path,
     host: str,
     port: int,
     python_executable: str,
@@ -522,6 +588,7 @@ def uninstall_claude(
     managed = managed_claude_entries(
         command_name,
         script_path,
+        approval_script_path,
         host,
         port,
         python_executable,
@@ -571,6 +638,7 @@ def claude_status(
     home: Path,
     command_name: str,
     script_path: Path,
+    approval_script_path: Path,
     host: str,
     port: int,
     python_executable: str,
@@ -601,6 +669,7 @@ def claude_status(
     managed = managed_claude_entries(
         command_name,
         script_path,
+        approval_script_path,
         host,
         port,
         python_executable,
@@ -790,7 +859,7 @@ export default async function snoticeNotify({{ $ }}) {{
         }}
       }};
 
-      await $`${{command}} --agent opencode --host ${{host}} --port ${{port}} --input-json ${{JSON.stringify(payload)}}`;
+      await $`${{command}} notify --agent opencode --host ${{host}} --port ${{port}} --input-json ${{JSON.stringify(payload)}}`;
     }}
   }};
 }}
@@ -923,6 +992,7 @@ def run_for_agent(
     home: Path,
     command_name: str,
     script_path: Path,
+    approval_script_path: Path,
     host: str,
     port: int,
     python_executable: str,
@@ -942,6 +1012,7 @@ def run_for_agent(
                     home,
                     command_name,
                     script_path,
+                    approval_script_path,
                     host,
                     port,
                     python_executable,
@@ -972,6 +1043,7 @@ def run_for_agent(
                     home,
                     command_name,
                     script_path,
+                    approval_script_path,
                     host,
                     port,
                     python_executable,
@@ -998,6 +1070,7 @@ def run_for_agent(
                 home,
                 command_name,
                 script_path,
+                approval_script_path,
                 host,
                 port,
                 python_executable,
@@ -1039,17 +1112,21 @@ def print_results(results: list[ActionResult]) -> int:
     return exit_code
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     home = resolve_home(args)
     bin_dir = resolve_bin_dir(args, home)
     command_name = args.command_name.strip() or "snotice"
     script_path = Path(args.script_path).expanduser().resolve()
+    approval_script_path = Path(args.approval_script_path).expanduser().resolve()
     python_executable = args.python.strip() or sys.executable
 
     if not script_path.exists():
         print(f"Adapter script not found: {script_path}")
+        return 1
+    if "claude" in selected_agents(args.agent) and not approval_script_path.exists():
+        print(f"Approval script not found: {approval_script_path}")
         return 1
 
     launcher_result = (
@@ -1068,6 +1145,7 @@ def main() -> int:
             home,
             command_name,
             script_path,
+            approval_script_path,
             args.host,
             args.port,
             python_executable,

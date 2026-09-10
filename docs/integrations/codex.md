@@ -10,11 +10,10 @@ This setup uses Codex `notify` to forward completion/error events into SNotice.
    curl http://127.0.0.1:8642/api/status
    ```
 
-2. Verify the adapter script:
+2. Verify the unified CLI:
 
    ```bash
-   python3 /Users/sun/Src/snotice_new/scripts/agent_notify.py \
-     --agent codex \
+   python3 /Users/sun/Src/snotice_new/scripts/snotice.py notify --agent codex \
      --dry-run \
      --input-json '{"event":"task_completed","message":"Build finished"}'
    ```
@@ -22,7 +21,7 @@ This setup uses Codex `notify` to forward completion/error events into SNotice.
 ## One-command install
 
 ```bash
-python3 /Users/sun/Src/snotice_new/scripts/install_agent_hooks.py install --agent codex
+python3 /Users/sun/Src/snotice_new/scripts/snotice.py install-hooks --agent codex
 ```
 
 ## Suggested Codex config
@@ -30,7 +29,7 @@ python3 /Users/sun/Src/snotice_new/scripts/install_agent_hooks.py install --agen
 Add this to `~/.codex/config.toml`:
 
 ```toml
-notify = ["python3", "/Users/sun/Src/snotice_new/scripts/agent_notify.py", "--agent", "codex"]
+notify = ["snotice", "notify", "--agent", "codex"]
 ```
 
 ## How it works

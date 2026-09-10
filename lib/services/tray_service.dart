@@ -11,14 +11,21 @@ typedef TrayActionCallback = FutureOr<void> Function();
 class TrayService {
   final TrayActionCallback? onStartService;
   final TrayActionCallback? onShowWindow;
+  final TrayActionCallback? onReviewApprovals;
   final TrayActionCallback? onExit;
 
   final SystemTray _systemTray = SystemTray();
   bool _isServerRunning = false;
+  int _pendingApprovalCount = 0;
   bool _trayReady = false;
   LocaleProvider? _localeProvider;
 
-  TrayService({this.onStartService, this.onShowWindow, this.onExit});
+  TrayService({
+    this.onStartService,
+    this.onShowWindow,
+    this.onReviewApprovals,
+    this.onExit,
+  });
 
   /// Set the locale provider for localized strings
   void setLocaleProvider(LocaleProvider provider) {
@@ -107,6 +114,19 @@ class TrayService {
 
       menuItems.add(MenuSeparator());
 
+      if (_pendingApprovalCount > 0 && onReviewApprovals != null) {
+        menuItems.add(
+          MenuItemLabel(
+            label: _l10n(
+              'Review Pending Approvals ($_pendingApprovalCount)',
+              '查看待审批请求（$_pendingApprovalCount）',
+            ),
+            onClicked: (_) => _runAction(onReviewApprovals),
+          ),
+        );
+        menuItems.add(MenuSeparator());
+      }
+
       // Service control: stopping is not exposed to users.
       if (!_isServerRunning && onStartService != null) {
         menuItems.add(
@@ -144,8 +164,14 @@ class TrayService {
     }
   }
 
-  Future<void> updateMenu(bool isServerRunning) async {
+  Future<void> updateMenu({
+    required bool isServerRunning,
+    int? pendingApprovalCount,
+  }) async {
     _isServerRunning = isServerRunning;
+    if (pendingApprovalCount != null) {
+      _pendingApprovalCount = pendingApprovalCount;
+    }
     if (_trayReady) {
       await _buildMenu();
     }

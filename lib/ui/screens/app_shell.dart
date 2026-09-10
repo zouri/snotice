@@ -5,16 +5,16 @@ import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../../providers/app_shell_controller.dart';
 import '../../providers/server_provider.dart';
 import '../../theme/app_animation.dart';
 import '../../theme/app_text_styles.dart';
 import '../widgets/main/shell_dimensions.dart';
+import 'agent_hooks_page.dart';
 import 'call_log_page.dart';
 import 'home_screen.dart';
 import 'http_api_page.dart';
 import 'notification_test_page.dart';
-
-enum _ShellTab { callLogs, httpApi, notificationTest, settings }
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -24,13 +24,13 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  _ShellTab _currentTab = _ShellTab.callLogs;
-
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final brightness = Theme.of(context).brightness;
     final l10n = AppLocalizations.of(context)!;
+    final shellController = context.watch<AppShellController>();
+    final currentTab = shellController.currentTab;
     final chromeBackground = brightness == Brightness.dark
         ? const Color(0xFF0F182A)
         : const Color(0xFFDCE3ED);
@@ -45,19 +45,13 @@ class _AppShellState extends State<AppShell> {
         child: Row(
           children: [
             _SideNav(
-              selectedTab: _currentTab,
+              selectedTab: currentTab,
               topInset: Platform.isMacOS ? 40 : 10,
-              onSelect: (tab) {
-                if (_currentTab == tab) {
-                  return;
-                }
-                setState(() {
-                  _currentTab = tab;
-                });
-              },
+              onSelect: shellController.select,
               callLogsLabel: l10n.navCallLogs,
               httpApiLabel: l10n.navHttpApi,
               notificationTestLabel: l10n.navNotificationTest,
+              agentHooksLabel: 'Agent Hooks',
               settingsLabel: l10n.navSettings,
               serverRunningLabel: l10n.trayServiceRunning,
               serverStoppedLabel: l10n.trayServiceNotRunning,
@@ -69,11 +63,12 @@ class _AppShellState extends State<AppShell> {
                     child: ColoredBox(
                       color: colorScheme.surface,
                       child: IndexedStack(
-                        index: _currentTab.index,
+                        index: currentTab.index,
                         children: const [
                           CallLogPage(),
                           HttpApiPage(),
                           NotificationTestPage(),
+                          AgentHooksPage(),
                           HomeScreen(),
                         ],
                       ),
@@ -120,17 +115,19 @@ class _SideNav extends StatelessWidget {
     required this.callLogsLabel,
     required this.httpApiLabel,
     required this.notificationTestLabel,
+    required this.agentHooksLabel,
     required this.settingsLabel,
     required this.serverRunningLabel,
     required this.serverStoppedLabel,
   });
 
-  final _ShellTab selectedTab;
+  final AppShellTab selectedTab;
   final double topInset;
-  final ValueChanged<_ShellTab> onSelect;
+  final ValueChanged<AppShellTab> onSelect;
   final String callLogsLabel;
   final String httpApiLabel;
   final String notificationTestLabel;
+  final String agentHooksLabel;
   final String settingsLabel;
   final String serverRunningLabel;
   final String serverStoppedLabel;
@@ -158,30 +155,37 @@ class _SideNav extends StatelessWidget {
             DragToMoveArea(child: SizedBox(height: topInset)),
             _SideNavItem(
               label: callLogsLabel,
-              active: selectedTab == _ShellTab.callLogs,
+              active: selectedTab == AppShellTab.callLogs,
               icon: Icons.bolt_rounded,
-              onTap: () => onSelect(_ShellTab.callLogs),
+              onTap: () => onSelect(AppShellTab.callLogs),
             ),
             const SizedBox(height: 4),
             _SideNavItem(
               label: httpApiLabel,
-              active: selectedTab == _ShellTab.httpApi,
+              active: selectedTab == AppShellTab.httpApi,
               icon: Icons.menu_book_rounded,
-              onTap: () => onSelect(_ShellTab.httpApi),
+              onTap: () => onSelect(AppShellTab.httpApi),
             ),
             const SizedBox(height: 4),
             _SideNavItem(
               label: notificationTestLabel,
-              active: selectedTab == _ShellTab.notificationTest,
+              active: selectedTab == AppShellTab.notificationTest,
               icon: Icons.science_rounded,
-              onTap: () => onSelect(_ShellTab.notificationTest),
+              onTap: () => onSelect(AppShellTab.notificationTest),
+            ),
+            const SizedBox(height: 4),
+            _SideNavItem(
+              label: agentHooksLabel,
+              active: selectedTab == AppShellTab.agentHooks,
+              icon: Icons.extension_rounded,
+              onTap: () => onSelect(AppShellTab.agentHooks),
             ),
             const SizedBox(height: 4),
             _SideNavItem(
               label: settingsLabel,
-              active: selectedTab == _ShellTab.settings,
+              active: selectedTab == AppShellTab.settings,
               icon: Icons.tune_rounded,
-              onTap: () => onSelect(_ShellTab.settings),
+              onTap: () => onSelect(AppShellTab.settings),
             ),
             const Spacer(),
             Consumer<ServerProvider>(

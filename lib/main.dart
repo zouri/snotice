@@ -12,8 +12,11 @@ import 'config/constants.dart';
 import 'l10n/app_localizations.dart';
 import 'overlay_main.dart' as overlay;
 import 'providers/config_provider.dart';
+import 'providers/app_shell_controller.dart';
 import 'providers/locale_provider.dart';
 import 'providers/server_provider.dart';
+import 'services/approval_service.dart';
+import 'services/agent_hooks_service.dart';
 import 'services/config_service.dart';
 import 'services/flash_overlay_service.dart';
 import 'services/http_server_service.dart';
@@ -35,8 +38,8 @@ void main(List<String> args) async {
     final windowArguments = await _resolveCurrentWindowArguments(args);
     final windowType = windowArguments['windowType'] as String?;
 
-    // 仅在 multi_window 子窗口且明确标记为 flash 时进入 overlay 入口
-    if (windowType == 'flash') {
+    // 仅在 multi_window 子窗口且明确标记为 flash/approval 时进入 overlay 入口
+    if (windowType == 'flash' || windowType == 'approval') {
       overlay.overlayMain(args);
       return;
     }
@@ -98,6 +101,7 @@ Future<void> _startMainApp() async {
 
   final configService = ConfigService(loggerService);
   final config = await configService.loadConfig();
+  final agentHooksService = AgentHooksService();
   loggerService.info('Config loaded: ${config.toJson()}');
   final startupService = StartupService(loggerService);
 
@@ -109,6 +113,11 @@ Future<void> _startMainApp() async {
 
   // 创建 FlashOverlayService
   final flashOverlayService = FlashOverlayService(loggerService);
+  final approvalService = ApprovalService(
+    loggerService,
+    flashOverlayService,
+    port: config.port,
+  );
 
   final notificationService = NotificationService(
     loggerService,
@@ -119,12 +128,14 @@ Future<void> _startMainApp() async {
 
   final httpServerService = HttpServerService(
     notificationService: notificationService,
+    approvalService: approvalService,
     logger: loggerService,
     config: config,
   );
 
   final configProvider = ConfigProvider()..updateConfig(config);
   final serverProvider = ServerProvider(httpServerService);
+  final shellController = AppShellController();
   final themeProvider = ThemeProvider();
   await themeProvider.load();
   final localeProvider = LocaleProvider();
@@ -138,6 +149,10 @@ Future<void> _startMainApp() async {
       }
     },
     onShowWindow: () => _showMainWindow(loggerService),
+    onReviewApprovals: () async {
+      shellController.select(AppShellTab.settings);
+      await _showMainWindow(loggerService);
+    },
     onExit: () => _exitApplication(
       loggerService: loggerService,
       serverProvider: serverProvider,
@@ -146,25 +161,45 @@ Future<void> _startMainApp() async {
   );
 
   serverProvider.addListener(() {
-    unawaited(trayService.updateMenu(serverProvider.isRunning));
+    unawaited(
+      trayService.updateMenu(
+        isServerRunning: serverProvider.isRunning,
+        pendingApprovalCount: approvalService.pendingCount,
+      ),
+    );
+  });
+  approvalService.addListener(() {
+    unawaited(
+      trayService.updateMenu(
+        isServerRunning: serverProvider.isRunning,
+        pendingApprovalCount: approvalService.pendingCount,
+      ),
+    );
   });
 
   // Connect locale provider to tray service for localized menu
   trayService.setLocaleProvider(localeProvider);
 
   await trayService.initialize(isServerRunning: serverProvider.isRunning);
+  await trayService.updateMenu(
+    isServerRunning: serverProvider.isRunning,
+    pendingApprovalCount: approvalService.pendingCount,
+  );
 
   runApp(
     MultiProvider(
       providers: [
+        ChangeNotifierProvider.value(value: shellController),
         ChangeNotifierProvider.value(value: configProvider),
         ChangeNotifierProvider.value(value: serverProvider),
         ChangeNotifierProvider.value(value: themeProvider),
         ChangeNotifierProvider.value(value: localeProvider),
         ChangeNotifierProvider.value(value: loggerService),
+        ChangeNotifierProvider.value(value: approvalService),
         Provider.value(value: notificationService),
         Provider.value(value: startupService),
         Provider.value(value: configService),
+        Provider.value(value: agentHooksService),
       ],
       child: const SNoticeApp(),
     ),

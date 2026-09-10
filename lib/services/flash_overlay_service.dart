@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
+import '../models/approval_request.dart';
 import 'logger_service.dart';
 
 /// 闪烁覆盖窗口服务
@@ -82,7 +83,9 @@ class FlashOverlayService {
             _logger.info('Flash overlay created successfully');
             return;
           }
-          _logger.warning('Native flash not handled, fallback to Flutter overlay');
+          _logger.warning(
+            'Native flash not handled, fallback to Flutter overlay',
+          );
         } catch (e) {
           _logger.warning(
             'Native flash unavailable, fallback to Flutter overlay: $e',
@@ -117,6 +120,42 @@ class FlashOverlayService {
       _logger.info('Flash overlay created successfully');
     } catch (e) {
       _logger.error('Failed to create flash overlay: $e');
+      rethrow;
+    }
+  }
+
+  Future<void> showApprovalDialog({
+    required ApprovalRequest request,
+    required String responseUrl,
+  }) async {
+    try {
+      _logger.info(
+        'Creating approval dialog overlay: ${request.requestId}',
+        data: request.toJson(),
+      );
+
+      final arguments = jsonEncode({
+        'windowType': 'approval',
+        'requestId': request.requestId,
+        'agent': request.agent,
+        'toolName': request.toolName,
+        'command': request.command,
+        'cwd': request.cwd,
+        'title': request.title,
+        'message': request.message,
+        'options': request.options.map((option) => option.value).toList(),
+        'createdAt': request.createdAt.toIso8601String(),
+        'responseUrl': responseUrl,
+      });
+
+      final controller = await WindowController.create(
+        WindowConfiguration(hiddenAtLaunch: true, arguments: arguments),
+      );
+
+      await controller.show();
+      _logger.info('Approval dialog overlay created successfully');
+    } catch (e) {
+      _logger.error('Failed to create approval dialog overlay: $e');
       rethrow;
     }
   }
