@@ -1,0 +1,112 @@
+[
+  {
+    "name": "snotice_send_notification",
+    "description": "Send one desktop notification via SNotice.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ],
+          "default": "normal"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "flash_full",
+            "flash_edge",
+            "barrage"
+          ]
+        },
+        "flashColor": {
+          "type": "string"
+        },
+        "flashDuration": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "edgeWidth": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "edgeOpacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "edgeStyle": {"type":"string","enum":["sweep","pulse","dual","dash","corner","rainbow"]},
+        "display": {"type":"string","enum":["primary","cursor","all"]},
+        "edgeRepeat": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "barrageColor": {
+          "type": "string"
+        },
+        "barrageDuration": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "barrageSpeed": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "barrageFontSize": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "barrageLane": {
+          "type": "string",
+          "enum": [
+            "top",
+            "middle",
+            "bottom"
+          ]
+        },
+        "barrageRepeat": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "icon": {
+          "type": "string"
+        },
+        "payload": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "snotice_get_status",
+    "description": "Read server status, port, and uptime.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "snotice_get_config",
+    "description": "Read the current SNotice configuration.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  }
+]

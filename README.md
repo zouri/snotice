@@ -1,263 +1,46 @@
 # SNotice
 
-A cross-platform desktop notification webhook application for macOS, Linux, and Windows.
+macOS 菜单栏通知服务。Rust 常驻进程接收 HTTP 和 MCP 请求，调用系统通知或原生覆盖层。设置与日志共用按需启动的 GPUI 子进程，关窗后退出。
 
-## Features
+当前基线仅支持 macOS。没有旧版配置导入、Agent Hooks 或审批接口。
 
-- 📢 **System Notifications**: Send notifications via HTTP API
-- 🌐 **HTTP Webhook**: RESTful API endpoint for sending notifications
-- ⚙️ **Configurable UI**: Service status and network settings
-- 📋 **System Tray**: Service control and window actions
-- 🔒 **IP Whitelist**: Simple IP-based access control
-- 🎨 **Flash Screen**: Full-screen overlay notifications with custom colors
-- 📺 **Barrage Overlay**: Right-to-left scrolling text overlay reminders
-- 🎯 **Focused Scope**: No built-in reminder scheduling or template creation
+## 构建与启动
 
-## Quick Start
+需要支持 Rust 2024 的工具链、Xcode 和 macOS SDK。在仓库根目录执行：
 
-### Install Dependencies
-
-```bash
-flutter pub get
+```sh
+sh package.sh
+open dist/SNotice.app
 ```
 
-### Run the Application
+产物为本地临时签名的 `dist/SNotice.app` 和 `dist/SNotice.zip`，未经公证。首次使用系统通知需授权。登录启动使用 macOS 13+ 的 SMAppService，建议先将应用移到“应用程序”，再从设置启用。
 
-```bash
-# macOS
-flutter run -d macos
+## 接口
 
-# Linux
-flutter run -d linux
+默认监听 `127.0.0.1:8642`。端口被占用时启动失败，请先退出占用端口的实例。
 
-# Windows
-flutter run -d windows
+```sh
+curl http://127.0.0.1:8642/api/status
+curl http://127.0.0.1:8642/api/notify -H 'Content-Type: application/json' \
+  -d '{"title":"构建完成","message":"可供下载"}'
+curl http://127.0.0.1:8642/api/notify -H 'Content-Type: application/json' \
+  -d '{"title":"完成","category":"flash_edge","edgeStyle":"dual","display":"all"}'
 ```
 
-## API Usage
+覆盖层类别为 `flash_full`、`flash_edge`、`barrage`。边缘效果可选 sweep、pulse、dual、dash、corner、rainbow。显示位置可选 primary、cursor、all。新动画替换当前动画。
 
-### Send a Notification
+`POST /api/mcp` 接收单次 JSON-RPC 请求，支持 initialize、ping、notifications/initialized、tools/list 和 tools/call。工具定义见 [tools.json](src/tools.json)，不提供 SSE 会话。
 
-```bash
-curl -X POST http://localhost:8642/api/notify \
-  -H "Content-Type: application/json" \
-  -d '{
-    "title": "Hello",
-    "message": "This is a notification",
-    "priority": "high"
-  }'
+## 配置
+
+设置保存到 `~/Library/Application Support/net.zouri.snotice/config.json`。界面可调整通知通道、特效、显示位置和预览时间。日志只保留最近 1000 条请求摘要，不落盘。
+
+退出应用后可在 JSON 中设置 `bind` 和 `allow`，例如：
+
+```json
+{"bind":"127.0.0.1:8642","allow":"127.0.0.1,::1"}
 ```
 
-### Check Server Status
+可用 SNOTICE_CONFIG 指定独立配置文件。SNOTICE_BIND、SNOTICE_ALLOW、SNOTICE_SOUND、SNOTICE_FLASH、SNOTICE_BARRAGE 仅覆盖当次运行。白名单为逗号分隔的 IP 或 CIDR，按 TCP 对端校验。服务没有 TLS 或令牌认证，不要直接暴露公网。
 
-```bash
-curl http://localhost:8642/api/status
-```
-
-### Flash Screen Notification
-
-```bash
-curl -X POST http://localhost:8642/api/notify \
-  -H "Content-Type: application/json" \
-  -d '{
-    "title": "Alert",
-    "message": "Screen flash",
-    "category": "flash_full",
-    "flashColor": "gray",
-    "flashDuration": 100
-  }'
-```
-
-### Edge Flash Notification
-
-```bash
-curl -X POST http://localhost:8642/api/notify \
-  -H "Content-Type: application/json" \
-  -d '{
-    "title": "Edge Alert",
-    "category": "flash_edge",
-    "flashColor": "#00D1FF",
-    "flashDuration": 700,
-    "edgeWidth": 12,
-    "edgeOpacity": 0.92,
-    "edgeRepeat": 2
-  }'
-```
-
-### Barrage Notification
-
-```bash
-curl -X POST http://localhost:8642/api/notify \
-  -H "Content-Type: application/json" \
-  -d '{
-    "title": "Barrage Alert",
-    "message": "Build passed",
-    "category": "barrage",
-    "barrageColor": "#FFD84D",
-    "barrageDuration": 6000,
-    "barrageSpeed": 160,
-    "barrageFontSize": 30,
-    "barrageLane": "top"
-  }'
-```
-
-### Test API with Python Script
-
-You can use `scripts/test_http_api.py` to quickly test all HTTP endpoints.
-
-```bash
-# Show usage
-python3 scripts/test_http_api.py --help
-
-# Check server status
-python3 scripts/test_http_api.py status
-
-# Send a normal notification
-python3 scripts/test_http_api.py notify --mode normal
-
-# Send a full-screen flash notification
-python3 scripts/test_http_api.py notify --mode flash_full --flash-color "#FF0000"
-
-# Send an edge-lighting notification
-python3 scripts/test_http_api.py notify --mode flash_edge --flash-color "#00D1FF"
-
-# Send a barrage overlay notification
-python3 scripts/test_http_api.py notify --mode barrage --message "Deploy finished"
-
-# Run smoke test (status + normal notify + edge notify)
-python3 scripts/test_http_api.py smoke --include-edge
-```
-
-Supported `notify --mode` values:
-
-- `normal`
-- `flash_full`
-- `flash_edge`
-- `barrage`
-
-Request notes:
-
-- `message` is required for normal notifications, and optional for `flash_full`, `flash_edge`, and `barrage`.
-- `body` is still accepted as a compatibility alias, but `message` is the canonical field.
-- `edgeWidth` / `edgeOpacity` / `edgeRepeat` are valid only when `category=flash_edge`.
-- `barrageColor` / `barrageDuration` / `barrageSpeed` / `barrageFontSize` /
-  `barrageLane` / `barrageRepeat` are valid only when `category=barrage`.
-- `barrageRepeat` range is `1..8`.
-
-## AI Agent Integration
-
-SNotice can be called by AI agents in two ways: MCP tools or skill scripts.
-
-### 1) Built-in MCP Endpoint
-
-MCP is integrated directly into the SNotice HTTP server.
-
-Endpoint:
-
-- `POST /api/mcp` (default URL: `http://127.0.0.1:8642/api/mcp`)
-
-Exposed MCP tools:
-
-- `snotice_send_notification`
-- `snotice_get_status`
-- `snotice_get_config`
-
-Quick probe:
-
-```bash
-curl -X POST http://127.0.0.1:8642/api/mcp \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-```
-
-### 2) Skill-Based Calls
-
-This repo includes a reusable skill at:
-
-- `skills/snotice-agent/SKILL.md`
-
-The skill provides:
-
-- a CLI helper script: `skills/snotice-agent/scripts/snotice_call.py`
-- API field references: `skills/snotice-agent/references/*.md`
-
-Quick command examples:
-
-```bash
-python3 skills/snotice-agent/scripts/snotice_call.py status
-python3 skills/snotice-agent/scripts/snotice_call.py config-get
-python3 skills/snotice-agent/scripts/snotice_call.py notify --title "Build Done" --message "Release package finished"
-```
-
-### 3) Hook/Notify Adapter for Claude Code, Codex, OpenCode
-
-This repo also includes a unified CLI:
-
-- `scripts/snotice.py`
-
-It can install hooks, forward agent events into `POST /api/notify`, and send
-Claude Bash approval requests into `POST /api/approval/request`.
-
-Quick dry-run example:
-
-```bash
-snotice notify --agent codex \
-  --dry-run \
-  --input-json '{"event":"task_completed","message":"Build finished"}'
-```
-
-Integration guides:
-
-- [Claude Code](./docs/integrations/claude_code.md)
-- [Codex](./docs/integrations/codex.md)
-- [OpenCode](./docs/integrations/opencode.md)
-
-One-command install:
-
-```bash
-python3 scripts/snotice.py install-hooks
-```
-
-## Documentation
-
-For detailed documentation, see the [docs](./docs) directory:
-
-- [Docs Index](./docs/README.md) - documentation entry and maintenance guide
-- [Architecture](./docs/architecture.md) - runtime architecture and module flows
-- [AI Agent Integration](./docs/agent_integration.md) - MCP and skill setup
-
-## Technology Stack
-
-- **Framework**: Flutter 3.10.7+
-- **HTTP Server**: shelf
-- **Local Notifications**: flutter_local_notifications
-- **State Management**: provider
-- **Persistence**: shared_preferences
-- **System Tray**: system_tray
-- **Multi-window**: desktop_multi_window
-- **Window Management**: window_manager
-
-## Development
-
-### Run Analysis
-
-```bash
-flutter analyze
-```
-
-### Build for Release
-
-```bash
-# macOS
-flutter build macos --release
-
-# Linux
-flutter build linux --release
-
-# Windows
-flutter build windows --release
-```
-
-## License
-
-MIT
+[架构说明](docs/architecture.md)

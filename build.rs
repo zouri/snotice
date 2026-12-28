@@ -1,0 +1,71 @@
+use std::{env, process::Command};
+fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        panic!("SNotice currently requires macOS and Xcode");
+    }
+    let swift = format!("{}/overlay.o", env::var("OUT_DIR").unwrap());
+    let compiler = Command::new("xcrun")
+        .args(["--find", "swiftc"])
+        .output()
+        .unwrap();
+    let path = String::from_utf8(compiler.stdout).unwrap();
+    let usr = std::path::Path::new(path.trim())
+        .ancestors()
+        .nth(2)
+        .unwrap();
+    println!(
+        "cargo:rustc-link-search=native={}/lib/swift/macosx",
+        usr.display()
+    );
+    let target = env::var("TARGET")
+        .unwrap()
+        .replace("aarch64", "arm64")
+        .replace("-darwin", "-macosx11.0");
+    assert!(
+        Command::new("xcrun")
+            .args([
+                "swiftc",
+                "-parse-as-library",
+                "-O",
+                "-target",
+                &target,
+                "-emit-object",
+                "src/Overlay.swift",
+                "-o",
+                &swift
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let sdk = Command::new("xcrun")
+        .arg("--show-sdk-path")
+        .output()
+        .unwrap();
+    println!(
+        "cargo:rustc-link-search=native={}/usr/lib/swift",
+        String::from_utf8(sdk.stdout).unwrap().trim()
+    );
+    println!("cargo:rustc-link-arg={swift}");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    println!("cargo:rerun-if-changed=src/Overlay.swift");
+    let obj = format!("{}/tray.o", env::var("OUT_DIR").unwrap());
+    assert!(
+        Command::new("clang")
+            .args([
+                "-mmacosx-version-min=11.0",
+                "-fobjc-arc",
+                "-O2",
+                "-c",
+                "src/tray.m",
+                "-o",
+                &obj
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    println!("cargo:rustc-link-arg={obj}");
+    println!("cargo:rustc-link-lib=framework=AppKit");
+    println!("cargo:rerun-if-changed=src/tray.m");
+}
