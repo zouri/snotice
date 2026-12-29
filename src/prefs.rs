@@ -13,19 +13,47 @@ struct Store {
     saved: Value,
     live: Value,
 }
-pub static LOG: Mutex<VecDeque<(u16, String)>> = Mutex::new(VecDeque::new());
-pub fn record(code: u16, line: String) {
+pub const SOUNDS: [&str; 4] = ["Default", "Glass", "Ping", "Pop"];
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct RequestLog {
+    #[serde(default)]
+    pub hook: Option<String>,
+    pub code: u16,
+    pub time: String,
+    pub peer: String,
+    pub method: String,
+    pub path: String,
+    pub elapsed_ms: f64,
+}
+pub static LOG: Mutex<VecDeque<RequestLog>> = Mutex::new(VecDeque::new());
+pub fn record(entry: RequestLog) {
     let mut log = LOG.lock().unwrap();
     if log.len() == 1000 {
         log.pop_back();
     }
-    log.push_front((code, line));
+    log.push_front(entry);
 }
 unsafe extern "C" {
     pub fn login_item(change: i32) -> i32;
 }
 fn valid(key: &str, v: &Value) -> bool {
     match key {
+        "hooks" => crate::hooks::validate(v).is_ok(),
+        "services" => crate::triggers::validate_services(v).is_ok(),
+        "mqtt" | "multicast" => crate::triggers::validate(key, v).is_ok(),
+        "showNotifications" | "httpOn" => v.is_boolean(),
+        "defaultFlashColor" | "defaultBarrageColor" => v.as_str().is_some_and(|s| {
+            s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        }),
+        "defaultFlashEdgeOpacity" | "barrageOpacity" | "soundVolume" => {
+            v.as_f64().is_some_and(|n| (0.1..=1.).contains(&n))
+        }
+        "defaultFlashDuration" => matches!(v.as_u64(), Some(100..=10000)),
+        "defaultBarrageSpeed" => matches!(v.as_u64(), Some(40..=600)),
+        "defaultBarrageFontSize" => matches!(v.as_u64(), Some(12..=72)),
+        "defaultBarrageLane" => matches!(v.as_str(), Some("top" | "middle" | "bottom")),
+        "soundName" => SOUNDS.contains(&v.as_str().unwrap_or("")),
+        "appearance" => matches!(v.as_str(), Some("system" | "light" | "dark")),
         "showFlash" | "showSound" | "showBarrage" => v.is_boolean(),
         "defaultEdgeStyle" => STYLES.contains(&v.as_str().unwrap_or("")),
         "display" => DISPLAYS.contains(&v.as_str().unwrap_or("")),
@@ -38,7 +66,12 @@ fn valid(key: &str, v: &Value) -> bool {
     }
 }
 fn read(path: &Path) -> Result<Value, String> {
-    let mut saved = json!({"bind":"127.0.0.1:8642","allow":"127.0.0.1,::1"});
+    let mut saved = json!({"bind":"127.0.0.1:8642","allow":"127.0.0.1,::1","hooks":[]});
+    saved["httpOn"] = json!(true);
+    saved["services"] = crate::triggers::service_defaults();
+    for key in ["multicast", "mqtt"] {
+        saved[key] = crate::triggers::defaults(key);
+    }
     let data = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(saved),
@@ -72,6 +105,27 @@ pub fn init(path: PathBuf, saved: Value, mut live: Value) {
 pub fn current() -> Value {
     STORE.get().unwrap().lock().unwrap().live.clone()
 }
+pub fn sync_child(config: Value) {
+    if crate::panel::child() {
+        STORE.get().unwrap().lock().unwrap().live = config;
+    }
+}
+pub fn update_network(bind: &str, allow: &str) -> Result<Value, String> {
+    let mut store = STORE.get().unwrap().lock().unwrap();
+    if crate::panel::child() {
+        store.live = crate::panel::ask(json!(["network", bind, allow]))?;
+    } else {
+        let mut next = store.saved.clone();
+        next["bind"] = json!(bind);
+        next["allow"] = json!(allow);
+        write(&store.path, &next).map_err(|e| e.to_string())?;
+        store.saved = next;
+        store.live["port"] = json!(bind.parse::<std::net::SocketAddr>().unwrap().port());
+        store.live["bind"] = json!(bind);
+        store.live["allow"] = json!(allow);
+    }
+    Ok(store.live.clone())
+}
 pub fn login_status(state: i32) {
     let mut store = STORE.get().unwrap().lock().unwrap();
     if crate::panel::child() && store.live["autoLaunchOnLogin"] != (state == 1) {
@@ -99,6 +153,15 @@ fn write(path: &Path, saved: &Value) -> std::io::Result<()> {
     result
 }
 pub fn set(key: &str, v: Value) -> Result<(), String> {
+    if key == "services" {
+        crate::triggers::validate_services(&v)?;
+    }
+    if key == "hooks" {
+        crate::hooks::validate(&v)?;
+    }
+    if matches!(key, "multicast" | "mqtt") {
+        crate::triggers::validate(key, &v)?;
+    }
     if !valid(key, &v) {
         return Err("无效设置".into());
     }
@@ -120,6 +183,8 @@ fn roundtrip() {
     let mut v = read(&p).unwrap();
     v["defaultEdgeStyle"] = json!("dual");
     v["display"] = json!("all");
+    v["appearance"] = json!("dark");
+    assert!(!valid("appearance", &json!("unknown")));
     write(&p, &v).unwrap();
     assert_eq!(read(&p).unwrap(), v);
     v["allow"] = json!("");

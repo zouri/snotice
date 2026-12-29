@@ -26,11 +26,13 @@ fn main() {
             .args([
                 "swiftc",
                 "-parse-as-library",
+                "-whole-module-optimization",
                 "-O",
                 "-target",
                 &target,
                 "-emit-object",
                 "src/Overlay.swift",
+                "src/Workspace.swift",
                 "-o",
                 &swift
             ])
@@ -49,6 +51,8 @@ fn main() {
     println!("cargo:rustc-link-arg={swift}");
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     println!("cargo:rerun-if-changed=src/Overlay.swift");
+    println!("cargo:rerun-if-changed=src/Workspace.swift");
+    println!("cargo:rustc-link-lib=framework=WebKit");
     let obj = format!("{}/tray.o", env::var("OUT_DIR").unwrap());
     assert!(
         Command::new("clang")

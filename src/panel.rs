@@ -63,9 +63,148 @@ pub fn refresh(clear: bool) {
     }
 }
 
+unsafe extern "C" {
+    fn stop_effects();
+}
+
+type TestReply = Mutex<Option<mpsc::Receiver<String>>>;
+static TEST: TestReply = Mutex::new(None);
+
+fn test_trigger(request: &Value) -> Result<(), String> {
+    let c = prefs::current();
+    let rule = c["hooks"]
+        .as_array()
+        .and_then(|list| list.iter().find(|r| r["id"] == request[1]))
+        .ok_or("触发器不存在")?
+        .clone();
+    let origin = request[3].as_str().unwrap_or("");
+    let services = &c["services"];
+    let allowed = |rules: &Value| -> Result<bool, String> {
+        let ip = origin
+            .parse::<std::net::IpAddr>()
+            .map_err(|_| "无效来源 IP")?;
+        Ok(crate::server::rules(rules.as_str().unwrap_or(""))?
+            .iter()
+            .any(|net| net.contains(&ip)))
+    };
+    let service = |key: &str, id: &Value| {
+        services[key]
+            .as_array()
+            .and_then(|list| list.iter().find(|v| v["id"] == *id))
+            .ok_or("未配置关联服务")
+    };
+    let (method, path, enabled, valid) = match rule["type"].as_u64() {
+        Some(0) => (
+            "POST",
+            format!("/api/hooks/{}", rule["id"].as_str().unwrap()),
+            c["httpOn"] == true,
+            allowed(&c["allow"])?,
+        ),
+        Some(1) => {
+            let group = service("groups", &rule["groupId"])?;
+            (
+                "UDP",
+                group["address"].as_str().unwrap().to_owned(),
+                group["enabled"] == true,
+                allowed(&group["rule"])?,
+            )
+        }
+        Some(2) => {
+            let on = if rule["builtin"] == true {
+                services["broker"]["on"] == true
+            } else {
+                service("remotes", &rule["remoteId"])?["enabled"] == true
+            };
+            (
+                "MQTT",
+                origin.to_owned(),
+                on,
+                !origin.is_empty()
+                    && !origin.contains(['+', '#'])
+                    && rumqttc::matches(origin, rule["rule"].as_str().unwrap()),
+            )
+        }
+        _ => return Err("无效来源".into()),
+    };
+    let raw = request[2].as_str().unwrap_or("");
+    if raw.len() > 65536 || origin.len() > 1024 {
+        return Err("请求过长".into());
+    }
+    let input = serde_json::from_str::<Value>(raw);
+    let peer = format!("本机测试 · {origin}");
+    let mut slot = TEST.lock().unwrap();
+    if slot
+        .as_ref()
+        .is_some_and(|rx| matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)))
+    {
+        return Err("上次测试仍在执行".into());
+    }
+    let (tx, rx) = mpsc::channel();
+    crate::triggers::runtime()?.spawn(async move {
+        let start = std::time::Instant::now();
+        let (code, result) = if !enabled {
+            (503, json!({"error":"关联服务已停用"}))
+        } else if !valid {
+            (403, json!({"error":"来源不在白名单内或主题不匹配"}))
+        } else if let Ok(body) = input {
+            crate::hooks::fire(&rule, &body, &c, &crate::triggers::PENDING).await
+        } else {
+            (400, json!({"error":"请求体不是有效的 JSON"}))
+        };
+        prefs::record(prefs::RequestLog {
+            time: chrono::Local::now().format("%H:%M:%S").to_string(),
+            code,
+            method: method.into(),
+            path,
+            peer,
+            hook: rule["id"].as_str().map(str::to_owned),
+            elapsed_ms: start.elapsed().as_secs_f64() * 1000.,
+        });
+        let _ = tx.send(format!(
+            "{code} · {}",
+            result["error"].as_str().unwrap_or("通知已投递")
+        ));
+    });
+    *slot = Some(rx);
+    Ok(())
+}
+
 fn respond(request: Value) -> Value {
     let value = match request[0].as_str() {
+        Some("stop") => {
+            unsafe { stop_effects() };
+            Value::Null
+        }
+        Some("sample") if request[1].is_object() => {
+            match crate::hooks::sample(request[1].clone()) {
+                Ok(()) => Value::Null,
+                Err(e) => return json!({"error":e}),
+            }
+        }
+        Some("test") => match test_trigger(&request) {
+            Ok(()) => Value::Null,
+            Err(e) => return json!({"error":e}),
+        },
+        Some("test-result") => {
+            let mut slot = TEST.lock().unwrap();
+            match slot.as_ref().map(mpsc::Receiver::try_recv) {
+                Some(Ok(msg)) => {
+                    *slot = None;
+                    json!(msg)
+                }
+                Some(Err(mpsc::TryRecvError::Empty)) => Value::Null,
+                _ => return json!({"error":"测试已结束"}),
+            }
+        }
         Some("config") => prefs::current(),
+        Some("triggers") => crate::triggers::status(),
+        Some("network") => match crate::server::reconfigure(
+            request[1].as_str().unwrap_or(""),
+            request[2].as_str().unwrap_or(""),
+        ) {
+            Ok(v) => v,
+            Err(e) => return json!({"error":e}),
+        },
         Some("logs") => {
             let mut rows = prefs::LOG.lock().unwrap();
             if request[1] == true {
@@ -78,7 +217,19 @@ fn respond(request: Value) -> Value {
             if matches!(key, "bind" | "allow") {
                 return json!({"error":"restart required"});
             }
-            if let Err(e) = prefs::set(key, request[2].clone()) {
+            let result = if key == "httpOn" {
+                request[2]
+                    .as_bool()
+                    .ok_or_else(|| "开关值无效".to_string())
+                    .and_then(crate::server::toggle_http)
+            } else if matches!(key, "hooks" | "services") {
+                crate::triggers::apply(key, request[2].clone())
+            } else if matches!(key, "mqtt" | "multicast") {
+                crate::triggers::configure(key, request[2].clone(), true)
+            } else {
+                prefs::set(key, request[2].clone())
+            };
+            if let Err(e) = result {
                 return json!({"error":e});
             }
             prefs::current()
@@ -88,7 +239,7 @@ fn respond(request: Value) -> Value {
             Value::Null
         }
         Some("preview") => {
-            if let Some(tag @ (2 | 3)) = request[1].as_i64() {
+            if let Some(tag @ (2 | 3 | 8..=11)) = request[1].as_i64() {
                 command(tag as i32)
             }
             Value::Null
@@ -116,6 +267,7 @@ impl Panel {
         }
         let mut process = Command::new(std::env::current_exe()?)
             .arg("--panel-child")
+            .env_remove("SNOTICE_MQTT_PASSWORD")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -150,6 +302,16 @@ impl Panel {
         });
         Ok(())
     }
+    pub fn refresh_status(&self) {
+        if let Some(tx) = &self.0 {
+            let _ = tx.send(Event::Tag(7));
+        }
+    }
+    pub fn refresh_settings(&self) {
+        if let Some(tx) = &self.0 {
+            let _ = tx.send(Event::Tag(16));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -160,14 +322,18 @@ mod tests {
         assert!(respond(json!(["save", "allow", "0.0.0.0/0"]))["error"].is_string());
         assert!(respond(json!(["save", "bind", "0.0.0.0:1"]))["error"].is_string());
         assert!(respond(json!(["other"]))["error"].is_string());
-        prefs::record(403, "panel-log-test".into());
+        let entry = prefs::RequestLog {
+            hook: None,
+            code: 403,
+            time: "12:30:00".into(),
+            peer: "[::1]:4567".into(),
+            method: "POST".into(),
+            path: "/api/notify".into(),
+            elapsed_ms: 1.25,
+        };
+        prefs::record(entry.clone());
         let rows = respond(json!(["logs", false]));
-        assert!(
-            rows["value"]
-                .as_array()
-                .unwrap()
-                .contains(&json!([403, "panel-log-test"]))
-        );
+        assert!(rows["value"].as_array().unwrap().contains(&json!(entry)));
         assert_eq!(respond(json!(["logs", true]))["value"], json!([]));
     }
 }

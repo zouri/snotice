@@ -6,10 +6,15 @@
 
 - src/main.rs 初始化 GPUI 事件循环、菜单栏和服务，不创建常驻设置窗口。src/tray.m 将菜单动作发回 Rust。
 - src/server.rs 在专用线程运行 Tokio 和 Axum，负责访问控制、REST 和 MCP。src/notification.rs 校验请求、合并默认值并通过 C ABI 调用 Swift。
+- src/triggers.rs 在父进程按需启动独立的 Tokio 工作线程，管理 IPv4 组播和 MQTT 订阅，不随 HTTP 重启。配置通过 panel.rs 传回父进程；连接状态变化只刷新已经打开的面板。三种来源共用通知校验、通道开关和投递流程。
+- src/hooks.rs 校验自定义触发器、填充模板并投递组合效果。HTTP 使用 POST /api/hooks/{id}；设备消息按服务 ID 和主题匹配。src/triggers/services.rs 管理多组播及多外部 MQTT 服务，同一服务共享连接，修改配置时只重建受影响的工作任务。旧的 mqtt 和 multicast 配置仍独立处理原始通知。
+- src/triggers/local.rs 在父进程使用独立运行时承载内置 MQTT Broker，默认关闭，不持久化 MQTT 消息。开启局域网监听需要认证；关闭时销毁运行时和客户连接。服务配置及触发器模板不通过 MCP 公开。
 - src/Overlay.swift 在主线程处理 AppKit 面板、Core Animation、显示器布局和系统通知。每个目标显示器独立建窗，动画结束或屏幕布局改变时清理。
 - src/prefs.rs 管理运行时配置、原子写入的 JSON 和内存日志。登录项状态由系统维护。
 
 ## 窗口子进程
+
+GPUI 创建并管理设置窗口，src/Workspace.swift 在主线程挂载非持久化 WKWebView。src/workspace/ 中的页面、脚本和样式编译进二进制，不使用浏览器存储或远程页面。src/workspace.rs 只接收白名单内的页面命令，复用 panel.rs 的管道与常驻进程通信。高级通道和旧版接口继续使用 src/settings.rs 的 GPUI 控件。预览及本机测试在父进程执行，异步获取投递结果，避免系统授权弹窗阻塞 IPC。
 
 src/panel.rs 以内部参数 --panel-child 启动同一可执行文件，通过继承的 stdin/stdout 交换逐行 JSON，不额外监听端口。stdout 专用于协议，诊断写入 stderr。配置保存、日志刷新与清空、预览请求交给父进程处理。src/settings.rs 提供设置与分页日志；重复打开时切换已有窗口。子进程关窗退出，父进程等待并回收。管道断开时子进程退出。
 

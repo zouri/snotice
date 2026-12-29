@@ -5,6 +5,37 @@ fn service() -> Service {
 }
 
 #[test]
+fn hook_access_and_validation() {
+    let mut s = service();
+    s.config["hooks"] = json!([{"id":"build","type":0,"enabled":true,"fields":[["name","demo",true]]},
+        {"id":"off","type":0,"enabled":false}]);
+    assert!(s.snapshot().get("hooks").is_none());
+    let s = Arc::new(s);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            for (id, ip, expected) in [
+                ("build", "127.0.0.1", 400),
+                ("other", "127.0.0.1", 404),
+                ("off", "127.0.0.1", 409),
+                ("build", "10.1.1.1", 403),
+            ] {
+                let req = Request::post(format!("/api/hooks/{id}"))
+                    .body(axum::body::Body::from("{}"))
+                    .unwrap();
+                assert_eq!(
+                    dispatch(s.clone(), format!("{ip}:1234").parse().unwrap(), req)
+                        .await
+                        .status(),
+                    expected
+                );
+            }
+        })
+}
+
+#[test]
 fn addresses_and_prefixes_fail_closed() {
     let service = service();
     for (s, expected) in [
@@ -101,6 +132,39 @@ fn disabled_effects_are_rejected_before_delivery() {
                     s.notify(&json!({"title":"x","category":category})).await.0,
                     403
                 );
+            }
+        });
+}
+
+#[test]
+fn preferences_reach_overlay_and_sound() {
+    let mut cfg = service().config;
+    cfg["defaultBarrageFontSize"] = json!(36);
+    cfg["barrageOpacity"] = json!(0.7);
+    cfg["soundName"] = json!("Ping");
+    cfg["soundVolume"] = json!(0.25);
+    let n = notification::normalize(&json!({"title":"test","category":"barrage"}), &cfg).unwrap();
+    assert_eq!(n["barrageFontSize"], 36);
+    assert_eq!(n["barrageOpacity"], 0.7);
+    let n = notification::normalize(&json!({"title":"test","message":"ok"}), &cfg).unwrap();
+    assert_eq!(n["soundName"], "Ping");
+    assert_eq!(n["soundVolume"], 0.25);
+}
+
+#[test]
+fn master_switch_blocks_all_delivery() {
+    let mut s = service();
+    s.config["showNotifications"] = json!(false);
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            for input in [
+                json!({"title":"test","message":"ok"}),
+                json!({"title":"test","category":"barrage"}),
+                json!({"title":"test","category":"flash_edge"}),
+            ] {
+                assert_eq!(s.notify(&input).await.0, 403);
             }
         });
 }

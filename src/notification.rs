@@ -10,7 +10,7 @@ pub fn config(port: u16) -> Value {
         "defaultFlashEdgeWidth":12,"defaultFlashEdgeOpacity":0.92,"defaultFlashEdgeRepeat":2,
         "defaultBarrageColor":"#FFD84D","defaultBarrageDuration":6000,
         "defaultBarrageSpeed":120,"defaultBarrageFontSize":28,"defaultBarrageLane":"top",
-        "defaultBarrageRepeat":1
+        "defaultBarrageRepeat":1,"barrageOpacity":1.0,"soundName":"Default","soundVolume":0.75
     })
 }
 
@@ -54,6 +54,9 @@ pub fn normalize(input: &Value, config: &Value) -> Result<Value, Vec<String>> {
         }
     }
     let mut output = json!({"title": title,"message":message,"category":category,"showSound":config["showSound"]});
+    for key in ["soundName", "soundVolume", "barrageOpacity"] {
+        output[key] = config[key].clone();
+    }
     for (key, default, choices, applicable) in [
         (
             "edgeStyle",

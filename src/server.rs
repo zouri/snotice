@@ -19,7 +19,7 @@ use tokio::sync::Semaphore;
 #[cfg(test)]
 mod tests;
 
-struct Service {
+pub(crate) struct Service {
     config: Value,
     tools: Value,
     started: String,
@@ -63,7 +63,7 @@ impl Service {
     fn status(&self) -> Value {
         json!({"success":true,"running":true,"port":self.port,"uptimeSeconds":self.clock.elapsed().as_secs(),"startedAt":self.started})
     }
-    fn snapshot(&self) -> Value {
+    fn settings(&self) -> Value {
         #[cfg(test)]
         {
             self.config.clone()
@@ -73,8 +73,20 @@ impl Service {
             crate::prefs::current()
         }
     }
+    fn snapshot(&self) -> Value {
+        let mut config = self.settings();
+        for key in ["bind", "allow", "mqtt", "multicast", "hooks", "services"] {
+            config.as_object_mut().unwrap().remove(key);
+        }
+        config
+    }
     async fn notify(&self, body: &Value) -> (u16, Value) {
-        let config = self.snapshot();
+        Self::deliver(body, self.snapshot(), &self.pending).await
+    }
+    pub(crate) async fn deliver(body: &Value, config: Value, pending: &Semaphore) -> (u16, Value) {
+        if config["showNotifications"] == false {
+            return (403, failure("Notifications disabled."));
+        }
         let payload = match notification::normalize(body, &config) {
             Ok(p) => p,
             Err(errors) => {
@@ -99,7 +111,7 @@ impl Service {
             }
             _ => {}
         }
-        let Ok(_permit) = self.pending.try_acquire() else {
+        let Ok(_permit) = pending.try_acquire() else {
             return (503, failure("Too many pending notifications."));
         };
         match notification::send(payload).await {
@@ -171,17 +183,23 @@ async fn handle(
 ) -> Response {
     let path = match req.uri().path() {
         p @ ("/api/status" | "/api/mcp" | "/api/notify") => p,
+        p if crate::hooks::path_id(p).is_some() => p,
         _ => "/other",
     };
-    let line = format!(
-        "{}   {}   {:.8}   {}",
-        chrono::Local::now().format("%H:%M:%S"),
-        peer.ip(),
-        req.method().as_str(),
-        path
-    );
+    let path = path.to_owned();
+    let time = chrono::Local::now().format("%H:%M:%S").to_string();
+    let method = format!("{:.8}", req.method().as_str());
+    let start = Instant::now();
     let reply = dispatch(service, peer, req).await;
-    crate::prefs::record(reply.status().as_u16(), line);
+    crate::prefs::record(crate::prefs::RequestLog {
+        hook: crate::hooks::path_id(&path).map(str::to_owned),
+        code: reply.status().as_u16(),
+        time,
+        method,
+        path,
+        peer: peer.to_string(),
+        elapsed_ms: start.elapsed().as_secs_f64() * 1000.,
+    });
     reply
 }
 async fn dispatch(service: Arc<Service>, peer: SocketAddr, req: Request) -> Response {
@@ -199,12 +217,14 @@ async fn dispatch(service: Arc<Service>, peer: SocketAddr, req: Request) -> Resp
             return response(403, failure("Origin not allowed."));
         }
     }
+    let hook = crate::hooks::path_id(req.uri().path()).map(str::to_owned);
     let mut reply = match (req.method().clone(), req.uri().path()) {
         (Method::GET, "/api/status") => Json(service.status()).into_response(),
         (Method::OPTIONS, "/api/status" | "/api/notify" | "/api/mcp") => {
             StatusCode::NO_CONTENT.into_response()
         }
-        (Method::POST, "/api/notify" | "/api/mcp") => {
+        (Method::OPTIONS, _) if hook.is_some() => StatusCode::NO_CONTENT.into_response(),
+        (Method::POST, path) if matches!(path, "/api/notify" | "/api/mcp") || hook.is_some() => {
             let rpc = req.uri().path() == "/api/mcp";
             let bytes = match tokio::time::timeout(
                 Duration::from_secs(5),
@@ -222,7 +242,18 @@ async fn dispatch(service: Arc<Service>, peer: SocketAddr, req: Request) -> Resp
             if !body.is_object() {
                 return response(400, failure("Request body must be a JSON object."));
             }
-            if rpc {
+            if let Some(id) = hook {
+                let config = service.settings();
+                let Some(rule) = config["hooks"]
+                    .as_array()
+                    .and_then(|list| list.iter().find(|r| r["type"] == 0 && r["id"] == id))
+                else {
+                    return response(404, failure("Trigger not found"));
+                };
+                let (code, result) =
+                    crate::hooks::fire(rule, &body, &config, &service.pending).await;
+                response(code, result)
+            } else if rpc {
                 match service.rpc(&body).await {
                     Some(v) => Json(v).into_response(),
                     None => StatusCode::NO_CONTENT.into_response(),
@@ -265,10 +296,19 @@ pub fn start() -> Result<(), String> {
     let addr: SocketAddr = env("SNOTICE_BIND", saved["bind"].as_str().unwrap())?
         .parse()
         .map_err(|_| "Invalid SNOTICE_BIND")?;
-    let allowed = rules(&env("SNOTICE_ALLOW", saved["allow"].as_str().unwrap())?)?;
-    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let bound = listener.local_addr().map_err(|e| e.to_string())?;
+    let allow = env("SNOTICE_ALLOW", saved["allow"].as_str().unwrap())?;
+    let allowed = rules(&allow)?;
+    let listener = if saved["httpOn"] == false {
+        None
+    } else {
+        Some(TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?)
+    };
+    let bound = if let Some(l) = &listener {
+        l.set_nonblocking(true).map_err(|e| e.to_string())?;
+        l.local_addr().map_err(|e| e.to_string())?
+    } else {
+        addr
+    };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -289,24 +329,132 @@ pub fn start() -> Result<(), String> {
             .map_err(|_| format!("{key} must be true or false"))?;
         service.config[field] = json!(enabled);
     }
+    service.config["bind"] = json!(bound.to_string());
+    service.config["allow"] = json!(allow);
     crate::prefs::init(path, saved, service.config.clone());
-    let state = Arc::new(service);
+    crate::triggers::start(&service.config);
+    let (tx, rx) = async_channel::unbounded::<Replacement>();
+    let initial = Instance {
+        runtime,
+        listener: listener
+            .as_ref()
+            .map(TcpListener::try_clone)
+            .transpose()
+            .map_err(|e| e.to_string())?,
+        service,
+    };
     std::thread::Builder::new()
         .name("snotice-http".into())
         .spawn(move || {
-            runtime.block_on(async move {
-                let listener =
-                    tokio::net::TcpListener::from_std(listener).expect("listener registration");
-                let app = Router::new().fallback(handle).with_state(state);
-                eprintln!("SNotice listening at {bound}");
-                axum::serve(
+            let mut instance = initial;
+            loop {
+                let Instance {
+                    runtime,
                     listener,
-                    app.into_make_service_with_connect_info::<SocketAddr>(),
-                )
-                .await
-                .expect("HTTP service failed");
-            });
+                    service,
+                } = instance;
+                let next = runtime.block_on(async {
+                    if let Some(listener) = listener {
+                        let listener = tokio::net::TcpListener::from_std(listener)
+                            .expect("listener registration");
+                        let app = Router::new().fallback(handle).with_state(Arc::new(service));
+                        tokio::spawn(async move {
+                            axum::serve(
+                                listener,
+                                app.into_make_service_with_connect_info::<SocketAddr>(),
+                            )
+                            .await
+                            .expect("HTTP service failed");
+                        });
+                    }
+                    rx.recv().await
+                });
+                // Drop existing keep-alive connections when the allow list changes.
+                drop(runtime);
+                let Ok((replacement, ack)) = next else { break };
+                instance = replacement;
+                let _ = ack.send(());
+            }
         })
         .map_err(|e| e.to_string())?;
+    HTTP.set(std::sync::Mutex::new((listener, tx)))
+        .map_err(|_| "HTTP already started")?;
+    if saved_http_enabled() {
+        eprintln!("SNotice listening at {bound}");
+    }
     Ok(())
+}
+
+struct Instance {
+    runtime: tokio::runtime::Runtime,
+    listener: Option<TcpListener>,
+    service: Service,
+}
+type Replacement = (Instance, std::sync::mpsc::Sender<()>);
+type Controller = (Option<TcpListener>, async_channel::Sender<Replacement>);
+static HTTP: std::sync::OnceLock<std::sync::Mutex<Controller>> = std::sync::OnceLock::new();
+
+fn saved_http_enabled() -> bool {
+    crate::prefs::current()["httpOn"] != false
+}
+pub fn reconfigure(bind: &str, allow: &str) -> Result<Value, String> {
+    if std::env::var_os("SNOTICE_BIND").is_some() || std::env::var_os("SNOTICE_ALLOW").is_some() {
+        return Err("服务由 SNOTICE_BIND 或 SNOTICE_ALLOW 环境变量控制".into());
+    }
+    replace(bind, allow, None)
+}
+pub fn toggle_http(enabled: bool) -> Result<(), String> {
+    let c = crate::prefs::current();
+    replace(
+        c["bind"].as_str().unwrap(),
+        c["allow"].as_str().unwrap(),
+        Some(enabled),
+    )
+    .map(drop)
+}
+fn replace(bind: &str, allow: &str, toggle: Option<bool>) -> Result<Value, String> {
+    let addr: SocketAddr = bind.parse().map_err(|_| "监听地址格式无效")?;
+    if addr.port() == 0 {
+        return Err("端口须为 1 到 65535".into());
+    }
+    let allowed = rules(allow)?;
+    let mut controller = HTTP.get().ok_or("服务未启动")?.lock().unwrap();
+    let listener = if !toggle.unwrap_or_else(saved_http_enabled) {
+        None
+    } else if let Some(old) = &controller.0
+        && old.local_addr().ok() == Some(addr)
+    {
+        Some(old.try_clone().map_err(|e| e.to_string())?)
+    } else {
+        Some(TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?)
+    };
+    if let Some(l) = &listener {
+        l.set_nonblocking(true).map_err(|e| e.to_string())?;
+    }
+    let instance = Instance {
+        listener: listener
+            .as_ref()
+            .map(TcpListener::try_clone)
+            .transpose()
+            .map_err(|e| e.to_string())?,
+        runtime: tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?,
+        service: Service::new(addr.port(), allowed),
+    };
+    let config = if let Some(on) = toggle {
+        crate::prefs::set("httpOn", json!(on))?;
+        crate::prefs::current()
+    } else {
+        crate::prefs::update_network(&addr.to_string(), allow)?
+    };
+    let (ack, done) = std::sync::mpsc::channel();
+    controller
+        .1
+        .send_blocking((instance, ack))
+        .map_err(|_| "服务线程已退出")?;
+    done.recv().map_err(|_| "服务切换失败")?;
+    controller.0 = listener;
+    Ok(config)
 }

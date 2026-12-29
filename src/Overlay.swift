@@ -30,6 +30,17 @@ private struct Notice: Decodable {
   let edgeWidth, edgeOpacity, barrageSpeed, barrageFontSize: Double?
   let edgeStyle, display: String?
   let showSound: Bool
+  let soundName: String?
+  let soundVolume, barrageOpacity: Double?
+  let fillOpacity, laneFraction, travelSeconds, dismissSeconds: Double?
+
+  func playSound() {
+    guard let name = soundName, name != "Default" else { NSSound.beep(); return }
+    guard let sound = NSSound(named: NSSound.Name(name)) else { return }
+    sound.stop()
+    sound.volume = Float(soundVolume ?? 0.75)
+    sound.play()
+  }
 }
 
 private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
@@ -51,13 +62,23 @@ private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
       let content = UNMutableNotificationContent()
       content.title = n.title
       content.body = n.message
-      if n.showSound { content.sound = .default }
+      if n.showSound && n.soundName == "Default" { content.sound = .default }
       if !payload.isEmpty, let data = try? JSONSerialization.data(withJSONObject: payload) {
         content.userInfo = ["payload": String(decoding: data, as: UTF8.self)]
       }
       let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
       center.add(request) { error in
+        if error == nil, let seconds = n.dismissSeconds {
+          DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            center.removeDeliveredNotifications(withIdentifiers: [request.identifier])
+          }
+        }
         if let error { NSLog("Notification: %@", error.localizedDescription) }
+        if error == nil && n.showSound && n.soundName != "Default" {
+          center.getNotificationSettings { current in
+            if current.soundSetting == .enabled { DispatchQueue.main.async { n.playSound() } }
+          }
+        }
         finish(error == nil ? 200 : Self.failureCode(error))
       }
     }
@@ -86,6 +107,11 @@ public func deliver(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ context: UIn
   let data = Data(bytes: bytes, count: length)
   DispatchQueue.main.async {
     guard let n = try? JSONDecoder().decode(Notice.self, from: data) else { reply(context, 500); return }
+    if n.category == "sound" {
+      if n.showSound { n.playSound() }
+      reply(context, 200)
+      return
+    }
     if n.category.isEmpty {
       let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
       Notifications.shared.send(n, payload: raw?["payload"] as? [String: Any] ?? [:]) { reply(context, $0) }
@@ -100,28 +126,89 @@ public func deliver(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ context: UIn
 
 // All entry points and delayed cleanup run on the AppKit main thread.
 @_cdecl("show_native")
-public func showNative(_ kind: Int32, _ seconds: Double, _ style: UnsafePointer<CChar>, _ display: UnsafePointer<CChar>) {
+public func showNative(_ kind: Int32, _ bytes: UnsafePointer<UInt8>, _ length: Int, _ seconds: Double) {
   precondition(Thread.isMainThread)
-  NativeOverlay.shared.show(kind, seconds, style: String(cString: style), display: String(cString: display))
+  guard let n = try? JSONDecoder().decode(Notice.self, from: Data(bytes: bytes, count: length)) else { return }
+  if kind == 8 { n.playSound(); return }
+  NativeOverlay.shared.show(kind, kind == 2 ? seconds / Double(n.edgeRepeat ?? 2) : seconds, notice: n)
+}
+
+@_cdecl("edit_network")
+public func editNetwork(_ kind: Int32, _ address: UnsafePointer<CChar>, _ rules: UnsafePointer<CChar>,
+  _ apply: @escaping @convention(c) (Int32, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafeMutablePointer<CChar>) -> Void) {
+  guard let window = NSApp.keyWindow else { return }
+  let alert = NSAlert()
+  let fields: (String, String)
+  switch kind {
+  case 1:
+    alert.messageText = "局域网组播"
+    alert.informativeText = "IPv4 组播地址示例：239.255.86.42:8643。仅允许可信设备的 IP 或 CIDR，以英文逗号分隔。"
+    fields = ("组播地址与端口", "来源白名单")
+  case 2:
+    alert.messageText = "MQTT 订阅"
+    alert.informativeText = "地址格式：mqtt://主机:1883 或 mqtts://主机:8883。主题支持 + 和 # 通配符。"
+    fields = ("Broker 地址", "订阅主题")
+  default:
+    alert.messageText = "HTTP 服务"
+    alert.informativeText = "监听地址包含端口。白名单支持 IP 或 CIDR，以英文逗号分隔。非本机地址可能让其他设备访问服务。"
+    fields = ("监听地址与端口", "IP 白名单")
+  }
+  let bind = NSTextField(string: String(cString: address))
+  let allow = NSTextField(string: String(cString: rules))
+  let stack = NSStackView(views: [NSTextField(labelWithString: fields.0), bind,
+    NSTextField(labelWithString: fields.1), allow])
+  stack.orientation = .vertical
+  stack.alignment = .leading
+  for field in [bind, allow] {
+    field.widthAnchor.constraint(equalToConstant: 368).isActive = true
+    field.cell?.isScrollable = true
+    field.cell?.wraps = false
+  }
+  stack.frame.size = stack.fittingSize
+  alert.accessoryView = stack
+  alert.addButton(withTitle: kind == 0 ? "保存并重启" : "保存")
+  alert.addButton(withTitle: "取消")
+  alert.window.initialFirstResponder = bind
+  func present() {
+    alert.beginSheetModal(for: window) { result in
+      guard result == .alertFirstButtonReturn else { return }
+      var error = [CChar](repeating: 0, count: 1024)
+      apply(kind, bind.stringValue, allow.stringValue, &error)
+      if error[0] != 0 {
+        alert.informativeText = String(cString: error)
+        DispatchQueue.main.async { present() }
+      }
+    }
+  }
+  present()
+}
+
+@_cdecl("stop_effects")
+func stopEffects() {
+  DispatchQueue.main.async {
+    NativeOverlay.shared.reset()
+    for name in ["Glass", "Ping", "Pop"] { NSSound(named: NSSound.Name(name))?.stop() }
+  }
 }
 
 private final class NativeOverlay {
   static let shared = NativeOverlay()
-  private var outputs = [ScreenOverlay]()
+  private var outputs = [Int32: [ScreenOverlay]]()
   private init() {
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
       object: nil, queue: .main) { [weak self] _ in self?.reset() }
   }
 
-  private func reset() {
-    outputs.forEach { $0.clear() }
+  func reset() {
+    outputs.values.joined().forEach { $0.clear() }
     outputs.removeAll()
   }
 
   @discardableResult
   func show(_ kind: Int32, _ seconds: Double, notice: Notice? = nil,
             style: String = "sweep", display: String = "primary") -> Bool {
-    reset()
+    // A single trigger can display edge, fill and barrage at the same time.
+    outputs.removeValue(forKey: kind)?.forEach { $0.clear() }
     let screens = NSScreen.screens
     guard let first = screens.first else { return false }
     let targets: [NSScreen]
@@ -132,7 +219,7 @@ private final class NativeOverlay {
     }
     for screen in targets {
       let output = ScreenOverlay()
-      outputs.append(output)
+      outputs[kind, default: []].append(output)
       output.show(kind, seconds, screen, notice, notice?.edgeStyle ?? style)
     }
     return true
@@ -163,7 +250,7 @@ private final class ScreenOverlay {
       switch notice?.barrageLane {
       case "middle": offset = (frame.height - height) / 2
       case "bottom": offset = max(0, frame.height - height - 40)
-      default: offset = min(frame.height - height, round(frame.height * 0.19))
+      default: offset = min(frame.height - height, round(frame.height * (notice?.laneFraction ?? 0.19)))
       }
       frame.origin.y = frame.maxY - offset - height
       frame.size.height = height
@@ -196,7 +283,7 @@ private final class ScreenOverlay {
       window.alphaValue = 0
       NSAnimationContext.runAnimationGroup { context in
         context.duration = min(0.2, seconds / 3)
-        window.animator().alphaValue = 0.8
+        window.animator().alphaValue = notice?.fillOpacity ?? 0.8
       }
       let fade = min(0.22, seconds / 2)
       DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak window] in
@@ -215,6 +302,7 @@ private final class ScreenOverlay {
         geometry: geometry, color: parseColor(notice?.flashColor ?? "#19DFC0"),
         opacity: notice?.edgeOpacity ?? 1, cycleSeconds: cycle, repeatCount: count)
     } else {
+      window.alphaValue = notice?.barrageOpacity ?? 1
       for row in 0..<rows {
         let travel = appendBarrage(in: container, seconds: seconds, notice: notice,
           fontSize: fontSize, offset: CGFloat(row) * rowHeight)
@@ -295,7 +383,7 @@ private final class ScreenOverlay {
     move.fromValue = 0
     let distance = container.bounds.width + (notice == nil ? 500 : textWidth + 40)
     move.toValue = -distance
-    move.duration = min(300, max(seconds, distance / (notice?.barrageSpeed ?? .infinity)))
+    move.duration = notice?.travelSeconds ?? min(300, max(seconds, distance / (notice?.barrageSpeed ?? .infinity)))
     move.timingFunction = CAMediaTimingFunction(name: .linear)
     move.fillMode = .forwards
     move.isRemovedOnCompletion = false

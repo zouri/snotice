@@ -1,10 +1,21 @@
 #import <AppKit/AppKit.h>
 
 extern void command(int tag);
+
+void panel_appearance(int mode) {
+    NSApp.appearance = mode == 0 ? nil : [NSAppearance appearanceNamed:
+        mode == 1 ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+}
 static NSStatusItem *status;
-@interface NoticeMenu : NSObject
+extern int tray_state(int tag);
+@interface NoticeMenu : NSObject <NSMenuDelegate>
 @end
 @implementation NoticeMenu
+- (void)menuWillOpen:(NSMenu *)menu {
+    [menu itemWithTag:14].title = tray_state(14) ? @"暂停全部触发器" : @"恢复接收";
+    [menu itemWithTag:15].title = tray_state(15) ? @"静音" : @"恢复声音";
+    [menu itemWithTag:1].title = [NSString stringWithFormat:@"我的触发器 (%d)…", tray_state(1)];
+}
 - (void)selectItem:(NSMenuItem *)item {
     command((int)item.tag);
 }
@@ -25,14 +36,15 @@ void install(void) {
     }
     status.button.toolTip = @"SNotice";
     NSMenu *menu = [NSMenu new];
-    for (NSString *title in @[@"通知设置…", @"边缘流光", @"弹幕", @"退出 SNotice"]) {
-        NSMenuItem *item = [menu addItemWithTitle:title action:@selector(selectItem:) keyEquivalent:@""];
-        item.tag = menu.numberOfItems;
+    menu.delegate = target;
+    for (NSArray *entry in @[@[@1,@"我的触发器…"],@[@6,@"请求日志…"],@[@17,@"通用设置…"],
+                            @[],@[@14,@"暂停全部触发器"],@[@15,@"静音"],
+                            @[],@[@2,@"边缘流光"],@[@3,@"弹幕"],@[],@[@4,@"退出 SNotice"]]) {
+        if (!entry.count) { [menu addItem:NSMenuItem.separatorItem]; continue; }
+        NSMenuItem *item = [menu addItemWithTitle:entry[1] action:@selector(selectItem:) keyEquivalent:@""];
+        item.tag = [entry[0] integerValue];
         item.target = target;
     }
-    NSMenuItem *logs = [menu insertItemWithTitle:@"请求日志…" action:@selector(selectItem:) keyEquivalent:@"" atIndex:3];
-    logs.tag = 6;
-    logs.target = target;
     status.menu = menu;
 }
 
