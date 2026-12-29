@@ -52,6 +52,9 @@ pub fn ask(request: Value) -> Result<Value, String> {
 
 unsafe extern "C" {
     fn stop_effects();
+    fn preview_custom_tone(file: *const std::ffi::c_char, volume: f64, start: f64, end: f64)
+    -> f64;
+    fn tone_position(seconds: f64) -> f64;
 }
 
 type TestReply = Mutex<Option<mpsc::Receiver<String>>>;
@@ -184,6 +187,47 @@ pub fn can_save(key: &str) -> bool {
 
 fn respond(request: Value) -> Value {
     let value = match request[0].as_str() {
+        Some("quit") => {
+            // The child exits on pipe EOF when the resident app shuts down.
+            command(4);
+            Value::Null
+        }
+        Some("tone-position") => {
+            let seconds = request[1].as_f64().unwrap_or(-1.);
+            json!(unsafe { tone_position(seconds) })
+        }
+        Some("preview-tone") if request[1].is_null() => {
+            unsafe { preview_custom_tone(std::ptr::null(), 0., -1., -1.) };
+            Value::Null
+        }
+        Some("preview-tone") => {
+            if prefs::current()["showSound"] == false {
+                return json!({"error":"提示音通道已关闭"});
+            }
+            let Some(volume @ 1..=100) = request[2].as_u64() else {
+                return json!({"error":"请先调高提示音音量"});
+            };
+            let Some(file) = request[1]
+                .as_str()
+                .and_then(|s| std::ffi::CString::new(s).ok())
+            else {
+                return json!({"error":"提示音文件名无效"});
+            };
+            let (start, end) = if request[3].is_null() {
+                (-1., -1.)
+            } else {
+                match (request[3][0].as_f64(), request[3][1].as_f64()) {
+                    (Some(a), Some(b)) if a >= 0. && a < b => (a, b),
+                    _ => return json!({"error":"请检查裁剪起止时间"}),
+                }
+            };
+            let duration =
+                unsafe { preview_custom_tone(file.as_ptr(), volume as f64 / 100., start, end) };
+            if duration <= 0. {
+                return json!({"error":"无法播放此提示音"});
+            }
+            json!(duration)
+        }
         Some("stop") => {
             unsafe { stop_effects() };
             Value::Null
@@ -303,6 +347,8 @@ impl Panel {
                 }
             }
             drop(input);
+            // Closing the settings window can bypass the library dialog's close handler.
+            unsafe { preview_custom_tone(std::ptr::null(), 0., -1., -1.) };
             let _ = process.wait();
         });
         Ok(())

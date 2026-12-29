@@ -293,9 +293,31 @@ textarea {
   align-items: center;
   margin: 12px 0;
 }
-.setting input[type='range'] {
+:is(.setting, .tone-progress, .trim-line) input[type='range'] {
+  --thumb: 24px;
+  appearance: none;
   width: 100%;
-  accent-color: #1469df;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+:is(.setting, .tone-progress, .trim-line) input[type='range']::-webkit-slider-runnable-track {
+  --fill: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--ratio));
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--line) var(--fill));
+}
+:is(.setting, .tone-progress, .trim-line) input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: 16px;
+  margin-top: -4px;
+  border-radius: 8px;
+  background: white;
+  box-shadow: 0 0 0 1px #0001, 0 1px 3px #0003;
 }
 .setting input[type='color'] {
   width: 62px;
@@ -305,7 +327,385 @@ textarea {
 .setting select {
   grid-column: 2/4;
 }
-.setting output,
+.tone-picker {
+  grid-column: 2/4;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+#sound-tone {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+#import-tone, #manage-tones {
+  white-space: nowrap;
+}
+#app #tone-manager {
+  width: min(540px, 92vw);
+}
+.tone-trim {
+  flex-basis: 100%;
+  font-size: 13px;
+}
+.wave-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+#app .wave-toolbar button {
+  padding: 6px;
+  color: var(--quiet);
+}
+#app #tone-manager .wave-toolbar button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.wave-toolbar output {
+  width: 34px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.wave-toolbar .tone-time {
+  margin-inline: 4px;
+  text-align: center;
+}
+.wave-viewport {
+  overflow: hidden;
+  padding: 0 10px;
+  margin-bottom: 12px;
+}
+.tone-wave {
+  position: relative;
+  background: var(--group);
+  border-radius: 5px;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tone-wave.panning {
+  cursor: grab;
+}
+.tone-wave.panning:active {
+  cursor: grabbing;
+}
+.tone-wave canvas {
+  display: block;
+  width: 100%;
+  height: 96px;
+}
+.wave-selection {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #408bff20;
+  border-block: 2px solid var(--accent);
+}
+.wave-selection i {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 12px;
+  background: var(--accent);
+  cursor: ew-resize;
+  z-index: 1;
+}
+.wave-selection i::after {
+  content: '';
+  position: absolute;
+  inset: 38% 5px;
+  background: var(--canvas);
+  border-radius: 1px;
+}
+.wave-selection [data-edge=start] {
+  right: calc(100% - 2px);
+  border-radius: 5px 0 0 5px;
+}
+.wave-selection [data-edge=end] {
+  left: calc(100% - 2px);
+  border-radius: 0 5px 5px 0;
+}
+.is-playing .wave-head {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--playhead, 0%);
+  background: #408bff36;
+  border-right: 2px solid #ff563e;
+  pointer-events: none;
+}
+.wave-status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--quiet);
+  pointer-events: none;
+}
+.trim-line {
+  display: grid;
+  grid-template-columns: 32px 1fr 92px 16px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+#app .trim-line input[type='number'] {
+  min-height: 30px;
+  padding: 4px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.tone-trim .row {
+  margin: 0;
+}
+.tone-file button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#tone-files {
+  margin-top: 16px;
+  max-height: min(70vh, 100vh - 168px);
+  overflow: auto;
+}
+#app #tone-title {
+  font-size: 17px;
+  line-height: 24px;
+}
+.tone-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 4px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.tone-time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+  white-space: nowrap;
+}
+.tone-progress:not([hidden]) {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.tone-file .grow {
+  min-width: 0;
+  flex: 1;
+}
+.tone-file svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+.tone-play {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  flex: none;
+}
+.tone-stop {
+  background: currentColor;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+#tone-error:not(:empty) {
+  margin-top: 12px;
+}
+#barrage-preview,
+.notification-preview,
+.flash-preview {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 12px 0;
+  background: var(--group);
+}
+.notification-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  min-height: 116px;
+  padding: 12px;
+  border-radius: 7px;
+  background: linear-gradient(125deg, #98c8d8, #b4bce6 52%, #e8c2cd);
+}
+.notification-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(360px, 100%);
+  min-width: 0;
+  min-height: 66px;
+  padding: 11px 14px;
+  border: 1px solid #ffffff85;
+  border-radius: 18px;
+  background: #ffffffe0;
+  box-shadow: 0 4px 14px #1c243328, 0 1px 3px #1c24331a;
+  color: #17171b;
+  font: 13px/18px -apple-system, system-ui;
+}
+.dark .notification-stage {
+  background: linear-gradient(125deg, #254c58, #434670 52%, #754d62);
+}
+.dark .notification-banner {
+  color: #fff;
+  background: #242429e8;
+  border-color: #ffffff30;
+}
+.notification-copy {
+  flex: 1;
+  min-width: 0;
+}
+.notification-time {
+  float: right;
+  margin-left: 10px;
+  font-size: 12px;
+  opacity: 0.6;
+}
+#notification-title {
+  display: block;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#notification-body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+#app #notification-fields h3 {
+  margin: 14px 0 6px;
+  font: inherit;
+}
+.flash-preview canvas {
+  display: block;
+  width: 100%;
+  height: 116px;
+  border-radius: 7px;
+}
+.edge-stage {
+  background: #202328;
+  border-radius: 7px;
+}
+#fill-preview {
+  background: repeating-conic-gradient(var(--hover) 0 25%, var(--canvas) 0 50%) 0 0 / 24px 24px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.barrage-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 116px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: repeating-conic-gradient(var(--hover) 0 25%, var(--canvas) 0 50%) 0 0 / 24px 24px;
+}
+.barrage-bubble {
+  position: absolute;
+  width: max-content;
+  padding: 8px 20px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+}
+#barrage-text {
+  display: block;
+  white-space: pre;
+  line-height: 1.2;
+  paint-order: stroke fill;
+}
+#config details:has(#barrage-preview, .flash-preview, .notification-preview) :is(input, select) {
+  scroll-margin-top: 148px;
+}
+.font-picker {
+  grid-column: 2/4;
+  position: relative;
+  min-width: 0;
+}
+#app #font-search {
+  width: 100%;
+  padding-right: 32px;
+}
+.font-picker::after {
+  content: '';
+  position: absolute;
+  right: 14px;
+  top: calc(50% - 6px);
+  width: 7px;
+  height: 7px;
+  border: solid var(--quiet);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+#font-list {
+  position: absolute;
+  z-index: 5;
+  inset: calc(100% + 6px) 0 auto;
+  max-height: min(248px, 40vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 5px 18px #0002;
+}
+#font-list:empty,
+#font-list:not(:has([role='option'])) {
+  padding: 12px;
+  color: var(--quiet);
+}
+#font-list [role='option'] {
+  font-size: 17px;
+  line-height: 24px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+#font-list [aria-selected='true']::after {
+  content: '✓';
+  float: right;
+  font-family: system-ui;
+  color: var(--accent);
+}
+#font-list .highlight {
+  background: var(--tint);
+}
+#font-list [role='option']:hover {
+  background: var(--hover);
+}
+.range-value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+#app .range-value input[type='number'] {
+  width: 50px;
+  min-height: 28px;
+  padding: 3px 4px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.range-value input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.range-value,
 .setting code {
   text-align: right;
   color: #405677;
@@ -479,7 +879,7 @@ body.dark {
   color: #eee;
   border-color: #51555b;
 }
-.dark :is(p, small, .muted, .setting code, .setting output) {
+.dark :is(p, small, .muted, .setting code, .range-value) {
   color: #b6bfca;
 }
 .dark .green {
@@ -834,6 +1234,17 @@ body.dark {
   font-weight: 600;
   font-size: 15px;
 }
+#app #shortcut {
+  width: 168px;
+  text-align: center;
+  font-weight: 600;
+  cursor: pointer;
+  caret-color: transparent;
+}
+#app #shortcut:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 #app h2 + h3 {
   margin-top: 30px;
 }
@@ -1033,7 +1444,7 @@ button {
 #app #config summary {
   color: inherit;
 }
-#app #config .row button,
+#app #config .row button:not(.primary),
 #app #panel details button:not(.primary) {
   background: var(--canvas);
 }
@@ -1130,7 +1541,7 @@ button {
     padding: 12px;
   }
   #app .setting {
-    grid-template-columns: 60px minmax(36px, 1fr) 52px;
+    grid-template-columns: 60px minmax(36px, 1fr) 66px;
     font-size: 12px;
   }
   #app .field {
@@ -1339,7 +1750,8 @@ button {
 #app .service-title h3 {
   font-size: 16px;
 }
-#connection {
+#connection,
+#tone-manager {
   width: min(430px, 90vw);
   border: none;
   border-radius: 12px;
@@ -1348,7 +1760,8 @@ button {
   color: inherit;
   box-shadow: 0 16px 60px #10152730;
 }
-#connection::backdrop {
+#connection::backdrop,
+#tone-manager::backdrop {
   background: #10152735;
 }
 #connection p {

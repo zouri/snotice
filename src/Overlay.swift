@@ -26,13 +26,20 @@ import UserNotifications
 private struct Notice: Decodable {
   let title, message, category: String
   let flashColor, barrageColor, barrageLane: String?
+  let barrageBackground: String?
+  let fontFamily, fontWeight: String?
+  let strokeColor: String?
+  let strokeWidth: Double?
+  let backgroundOpacity: Double?
   let flashDuration, edgeRepeat, barrageDuration, barrageRepeat: Int?
   let edgeWidth, edgeOpacity, barrageSpeed, barrageFontSize: Double?
+  let edgeSpeed, edgeTrail: Double?
   let edgeStyle, display: String?
   let showSound: Bool
+  let soundPreview: Bool?
   let soundName: String?
   let soundVolume, barrageOpacity: Double?
-  let fillOpacity, laneFraction, travelSeconds, dismissSeconds: Double?
+  let fillOpacity, fillFrequency, laneFraction, travelSeconds, dismissSeconds: Double?
 
   func playSound() {
     guard let name = soundName, name != "Default" else { NSSound.beep(); return }
@@ -101,6 +108,79 @@ private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
   }
 }
 
+// Keep the scrubber relative to the selected clip, not the source recording.
+private final class TonePlayback {
+  let sound: NSSound
+  let start, end: Double
+  var duration: Double { end - start }
+  private var timer: Timer?
+
+  init?(_ name: String, volume: Double, selection: [Double]? = nil) {
+    let source = name.contains(":") ? SoundLibrary.load(name) :
+      NSSound(named: NSSound.Name(name))?.copy() as? NSSound
+    guard let source, source.duration > 0 else { return nil }
+    sound = source
+    let clip = selection ?? (name.hasPrefix("custom:") ?
+      SoundLibrary.clip(String(name.dropFirst(7)), duration: source.duration) : nil)
+    start = clip?.first ?? 0
+    end = clip?.last ?? source.duration
+    guard start >= 0, start < end, end <= source.duration else { return nil }
+    source.volume = Float(volume)
+  }
+
+  func stop() {
+    timer?.invalidate()
+    sound.stop()
+  }
+
+  func play(from offset: Double = 0) -> Bool {
+    timer?.invalidate()
+    guard offset >= 0, offset < duration else { stop(); return false }
+    sound.currentTime = start + offset
+    if !sound.isPlaying && !sound.play() { return false }
+    if end < sound.duration { scheduleEnd() }
+    return true
+  }
+
+  private func scheduleEnd() {
+    let remaining = end - sound.currentTime
+    if remaining <= 0 { stop(); return }
+    // Recheck the playback clock to account for device startup latency.
+    let deadline = Timer(timeInterval: max(0.005, remaining), repeats: false) { [weak self] _ in
+      guard let self, self.sound.isPlaying else { return }
+      self.scheduleEnd()
+    }
+    timer = deadline
+    RunLoop.main.add(deadline, forMode: .common)
+  }
+}
+
+private var previewTone: TonePlayback?
+private var notificationTone: TonePlayback?
+
+@_cdecl("preview_custom_tone")
+func previewCustomTone(_ file: UnsafePointer<CChar>?, _ volume: Double, _ start: Double, _ end: Double) -> Double {
+  let name = file.map { String(cString: $0) }
+  return DispatchQueue.main.sync {
+    previewTone?.stop()
+    previewTone = nil
+    guard let name else { return 0 }
+    guard let tone = TonePlayback("custom:" + name, volume: volume, selection: start < 0 ? nil : [start, end]),
+          tone.play() else { return -1 }
+    previewTone = tone
+    return tone.duration
+  }
+}
+
+@_cdecl("tone_position")
+func tonePosition(_ seconds: Double) -> Double {
+  DispatchQueue.main.sync {
+    guard let tone = previewTone else { return -1 }
+    if seconds >= 0 && !tone.play(from: seconds) { return -1 }
+    return tone.sound.isPlaying ? max(0, tone.sound.currentTime - tone.start) : -1
+  }
+}
+
 @_cdecl("deliver")
 public func deliver(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ context: UInt,
                     _ reply: @escaping @convention(c) (UInt, Int32) -> Void) {
@@ -108,7 +188,12 @@ public func deliver(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ context: UIn
   DispatchQueue.main.async {
     guard let n = try? JSONDecoder().decode(Notice.self, from: data) else { reply(context, 500); return }
     if n.category == "sound" {
-      if n.showSound { n.playSound() }
+      let preview = n.soundPreview == true
+      if preview { previewTone?.stop() } else { notificationTone?.stop() }
+      if n.showSound, let volume = n.soundVolume, volume > 0, let name = n.soundName {
+        guard let tone = TonePlayback(name, volume: volume), tone.play() else { reply(context, 500); return }
+        if preview { previewTone = tone } else { notificationTone = tone }
+      }
       reply(context, 200)
       return
     }
@@ -136,6 +221,10 @@ public func showNative(_ kind: Int32, _ bytes: UnsafePointer<UInt8>, _ length: I
 func stopEffects() {
   DispatchQueue.main.async {
     NativeOverlay.shared.reset()
+    previewTone?.stop()
+    previewTone = nil
+    notificationTone?.stop()
+    notificationTone = nil
     for name in ["Glass", "Ping", "Pop"] { NSSound(named: NSSound.Name(name))?.stop() }
   }
 }
@@ -227,34 +316,42 @@ private final class ScreenOverlay {
     window.hidesOnDeactivate = false
     panel = window
     if kind == 1 {
-      window.backgroundColor = parseColor(notice.flashColor ?? "red")
-      window.alphaValue = 0
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = min(0.2, seconds / 3)
-        window.animator().alphaValue = notice.fillOpacity ?? 0.8
+      let fill = CALayer()
+      fill.frame = container.bounds
+      fill.backgroundColor = parseColor(notice.flashColor ?? "red").cgColor
+      fill.opacity = 0
+      container.layer?.addSublayer(fill)
+      let pulse = CAKeyframeAnimation(keyPath: "opacity")
+      pulse.values = [0.0, notice.fillOpacity ?? 0.8, 0.0, 0.0]
+      pulse.keyTimes = [0, 0.3, 0.85, 1]
+      pulse.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 3)
+      if let hz = notice.fillFrequency {
+        pulse.duration = 1 / min(2.5, max(0.5, hz))
+      } else {
+        // Direct notifications without a frequency still fit whole flashes.
+        pulse.duration = seconds / max(1, (seconds * 1.5).rounded())
       }
-      let fade = min(0.22, seconds / 2)
-      DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak window] in
-        NSAnimationContext.runAnimationGroup { context in
-          context.duration = fade
-          window?.animator().alphaValue = 0
-        }
-      }
-      lifetime += fade
+      pulse.repeatDuration = seconds
+      fill.add(pulse, forKey: "fullFlash")
     } else if kind == 2 {
       let geometry = buildEdgeGeometry(frame: container.bounds, lineWidth: max(2,min(48, notice.edgeWidth ?? 6)))
       let count = min(100, notice.edgeRepeat ?? 2)
-      let cycle = max(0.5, seconds)
-      lifetime = min(300, cycle * Double(count))
+      let duration = max(0.5, seconds)
+      lifetime = min(300, duration * Double(count))
+      // 100% is a two-second cycle. The window timer ends any partial last cycle.
+      let cycle = notice.edgeSpeed.map { 200 / min(400, max(25, $0)) } ?? duration
+      let cycles = Int(ceil(lifetime / cycle))
       applyEdgeStyle(style: EdgeLightingStyle(rawValue: notice.edgeStyle ?? "") ?? .sweep, rootLayer: container.layer!,
         geometry: geometry, color: parseColor(notice.flashColor ?? "#19DFC0"),
-        opacity: notice.edgeOpacity ?? 1, cycleSeconds: cycle, repeatCount: count)
+        opacity: notice.edgeOpacity ?? 1, trailFraction: min(50, max(5, notice.edgeTrail ?? 20)) / 100,
+        cycleSeconds: cycle, repeatCount: cycles)
     } else {
-      window.alphaValue = notice.barrageOpacity ?? 1
+      // Direct notifications without separate background settings use whole-window opacity.
+      if notice.backgroundOpacity == nil { window.alphaValue = notice.barrageOpacity ?? 1 }
       for row in 0..<rows {
         let travel = appendBarrage(in: container, seconds: seconds, notice: notice,
           fontSize: fontSize, offset: CGFloat(row) * rowHeight)
-        lifetime = max(lifetime, travel)
+        if notice.travelSeconds == nil { lifetime = max(lifetime, travel) }
       }
     }
     window.orderFrontRegardless()
@@ -264,78 +361,94 @@ private final class ScreenOverlay {
     }
   }
 
+  private func barrageFont(_ notice: Notice, size: CGFloat) -> NSFont {
+    // NSFontManager uses a separate integer weight scale for family matching.
+    let weight: (system: NSFont.Weight, family: Int)
+    switch notice.fontWeight {
+    case "ultraLight": weight = (.ultraLight, 2)
+    case "light": weight = (.light, 3)
+    case "regular": weight = (.regular, 5)
+    case "medium": weight = (.medium, 6)
+    case "semibold": weight = (.semibold, 8)
+    case "black": weight = (.black, 11)
+    default: weight = (.bold, 9)
+    }
+    if let family = notice.fontFamily, !family.isEmpty,
+       let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: weight.family, size: size) {
+      return font
+    }
+    return NSFont.systemFont(ofSize: size, weight: weight.system)
+  }
+
   // Deterministic motion, one independently animated layer per row.
   private func appendBarrage(in container: NSView, seconds: Double, notice: Notice,
     fontSize: Double, offset: CGFloat) -> Double {
-    let text = notice.message
-    let textColor = parseColor(notice.barrageColor ?? "#FFDD75")
-    let font = NSFont.systemFont(ofSize: CGFloat(fontSize), weight: .bold)
-    let shadow = NSShadow()
-    shadow.shadowColor = NSColor.black.withAlphaComponent(0.72)
-    shadow.shadowOffset = NSSize(width: 0, height: -1)
-    shadow.shadowBlurRadius = 8
-    let attributes: [NSAttributedString.Key: Any] = [
+    let text = notice.message.split(whereSeparator: { $0.isNewline }).joined(separator: " ")
+    let font = barrageFont(notice, size: fontSize)
+    let content = NSMutableAttributedString(string: text, attributes: [
       .font: font,
-      .foregroundColor: textColor,
-      .shadow: shadow,
-    ]
+      .foregroundColor: parseColor(notice.barrageColor ?? "#FFDD75"),
+    ])
+    let size = content.size()
+    let outline = min(4, max(0, notice.strokeWidth ?? 0))
+    let range = NSRange(location: 0, length: content.length)
+    content.addAttribute(.baselineOffset, value: -outline, range: range)
+    let width = min(4096, max(40, ceil(size.width) + 4 + 2 * outline))
+    let height = ceil(size.height)
 
-    let sampleLabel = NSTextField(labelWithString: "")
-    sampleLabel.attributedStringValue = NSAttributedString(
-      string: text,
-      attributes: attributes
-    )
-    sampleLabel.sizeToFit()
+    // Offscreen AppKit subviews can skip drawing. Animate the rendered text and
+    // its background together in a layer group instead.
+    let bubble = CALayer()
+    if notice.backgroundOpacity != nil { bubble.opacity = Float(notice.barrageOpacity ?? 1) }
+    bubble.frame = CGRect(x: 20, y: 8, width: width, height: height)
+    func addText(_ string: NSAttributedString) {
+      let layer = CATextLayer()
+      layer.contentsScale = container.window?.backingScaleFactor ?? 2
+      layer.frame = bubble.bounds.insetBy(dx: 0, dy: -outline)
+      layer.alignmentMode = .center
+      layer.truncationMode = .end
+      layer.string = string
+      bubble.addSublayer(layer)
+    }
+    if outline > 0 {
+      // Core Text strokes straddle the glyph and use a percentage of the font size.
+      // Paint the fill last so only the outer half of the stroke remains visible.
+      let border = NSMutableAttributedString(attributedString: content)
+      border.addAttributes([
+        .strokeColor: parseColor(notice.strokeColor ?? "#000000"),
+        .strokeWidth: 200 * outline / fontSize,
+      ], range: range)
+      addText(border)
+    }
+    addText(content)
+    let group = CALayer()
+    group.frame = CGRect(x: container.bounds.width, y: container.bounds.height - height - 16 - offset,
+                         width: width + 40, height: height + 16)
+    let alpha = notice.backgroundOpacity ?? 0.93
+    if alpha > 0 {
+      let background = parseColor(notice.barrageBackground ?? "#10212e")
+      group.backgroundColor = background.withAlphaComponent(alpha).cgColor
+      group.borderColor = NSColor.white.withAlphaComponent(0.2 * alpha).cgColor
+      group.borderWidth = 1
+    }
+    group.cornerRadius = 12
+    group.addSublayer(bubble)
+    container.layer?.addSublayer(group)
 
-    let textWidth = min(4096, max(40.0, sampleLabel.fittingSize.width))
-    let textHeight = max(20.0, sampleLabel.fittingSize.height)
-    let bubbleInsetX: CGFloat = 20
-    let bubbleInsetY: CGFloat = 8
-    let startXNow = container.bounds.width + bubbleInsetX
-    let rowY = container.bounds.height - textHeight - bubbleInsetY - offset
-    let bubble = NSView(
-      frame: NSRect(
-        x: startXNow - bubbleInsetX,
-        y: rowY - bubbleInsetY,
-        width: textWidth + bubbleInsetX * 2.0,
-        height: textHeight + bubbleInsetY * 2.0
-      )
-    )
-    bubble.wantsLayer = true
-    bubble.layer?.backgroundColor = NSColor(srgbRed: 0.063, green: 0.129, blue: 0.18, alpha: 0.93).cgColor
-    bubble.layer?.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
-    bubble.layer?.borderWidth = 1
-    bubble.layer?.cornerRadius = 12
-
-    let label = NSTextField(labelWithString: "")
-    label.attributedStringValue = NSAttributedString(
-      string: text,
-      attributes: attributes
-    )
-    label.backgroundColor = .clear
-    label.drawsBackground = false
-    label.isBezeled = false
-    label.isEditable = false
-    label.isSelectable = false
-    label.lineBreakMode = .byClipping
-    label.maximumNumberOfLines = 1
-    label.frame = NSRect(
-      x: bubbleInsetX,
-      y: bubbleInsetY,
-      width: textWidth,
-      height: textHeight
-    )
-    bubble.addSubview(label)
-    container.addSubview(bubble)
+    let distance = container.bounds.width + group.bounds.width
     let move = CABasicAnimation(keyPath: "transform.translation.x")
     move.fromValue = 0
-    let distance = container.bounds.width + (textWidth + 40)
     move.toValue = -distance
-    move.duration = notice.travelSeconds ?? min(300, max(seconds, distance / (notice.barrageSpeed ?? .infinity)))
     move.timingFunction = CAMediaTimingFunction(name: .linear)
-    move.fillMode = .forwards
-    move.isRemovedOnCompletion = false
-    bubble.layer?.add(move, forKey: "barrage")
+    if let travel = notice.travelSeconds {
+      move.duration = travel
+      move.repeatCount = .infinity
+      // Center short notifications on the visible part of the pass.
+      move.timeOffset = max(0, (travel - seconds) / 2)
+    } else {
+      move.duration = min(300, max(seconds, distance / (notice.barrageSpeed ?? .infinity)))
+    }
+    group.add(move, forKey: "barrage")
     return move.duration
   }
 
@@ -417,6 +530,7 @@ private final class ScreenOverlay {
     geometry: EdgeGeometry,
     color: NSColor,
     opacity: CGFloat,
+    trailFraction: CGFloat,
     cycleSeconds: CFTimeInterval,
     repeatCount: Int
   ) {
@@ -425,6 +539,7 @@ private final class ScreenOverlay {
       rootLayer.addSublayer(
         buildSweepLayer(
           geometry: geometry,
+          trailFraction: trailFraction,
           color: color,
           opacity: opacity,
           cycleSeconds: cycleSeconds,
@@ -445,6 +560,7 @@ private final class ScreenOverlay {
     case .dual:
       let primary = buildSweepLayer(
         geometry: geometry,
+        trailFraction: trailFraction,
         color: color,
         opacity: opacity,
         cycleSeconds: cycleSeconds,
@@ -454,14 +570,13 @@ private final class ScreenOverlay {
       let secondaryColor = color.blended(withFraction: 0.35, of: .white) ?? color
       let secondary = buildSweepLayer(
         geometry: geometry,
+        trailFraction: trailFraction,
         color: secondaryColor,
         opacity: max(0.2, opacity * 0.86),
         cycleSeconds: cycleSeconds,
         repeatCount: repeatCount,
         reverse: true
       )
-      secondary.strokeStart = 0.5
-      secondary.strokeEnd = 0.68
       rootLayer.addSublayer(primary)
       rootLayer.addSublayer(secondary)
     case .dash:
@@ -499,60 +614,63 @@ private final class ScreenOverlay {
 
   private func buildSweepLayer(
     geometry: EdgeGeometry,
+    trailFraction: CGFloat,
     color: NSColor,
     opacity: CGFloat,
     cycleSeconds: CFTimeInterval,
     repeatCount: Int,
     reverse: Bool
-  ) -> CAShapeLayer {
-    let layer = CAShapeLayer()
-    layer.frame = geometry.frame
-    layer.path = geometry.path
-    layer.fillColor = NSColor.clear.cgColor
-    layer.strokeColor = color.withAlphaComponent(opacity).cgColor
-    layer.lineWidth = geometry.lineWidth
-    layer.lineCap = .round
-    layer.shadowColor = color.cgColor
-    layer.shadowOffset = .zero
-    layer.shadowRadius = max(6.0, geometry.lineWidth * 1.7)
-    layer.shadowOpacity = Float(min(1.0, opacity + 0.12))
-    layer.opacity = Float(opacity)
-    layer.strokeStart = reverse ? 0.5 : 0.0
-    layer.strokeEnd = reverse ? 0.68 : 0.18
+  ) -> CALayer {
+    let trail = CALayer()
+    trail.frame = geometry.frame
+    trail.opacity = Float(opacity)
+    trail.shadowColor = color.cgColor
+    trail.shadowOffset = .zero
+    trail.shadowRadius = max(6.0, geometry.lineWidth * 1.7)
+    trail.shadowOpacity = Float(min(1.0, opacity + 0.12))
 
-    let strokeStart = CABasicAnimation(keyPath: "strokeStart")
-    let strokeEnd = CABasicAnimation(keyPath: "strokeEnd")
+    // Two laps let the trail cross the path origin without clipping.
+    let track = CGMutablePath()
+    track.addPath(geometry.path)
+    track.addPath(geometry.path)
+    let lap: CGFloat = 0.5
+    let travel = reverse ? -lap : lap
+    let head = reverse ? 1.5 * lap : trailFraction * lap
+    let steps = 32
+    let highlight = color.blended(withFraction: 0.35, of: .white) ?? color
 
-    if reverse {
-      strokeStart.fromValue = 1.2
-      strokeStart.toValue = 0.0
-      strokeEnd.fromValue = 1.4
-      strokeEnd.toValue = 0.2
-    } else {
-      strokeStart.fromValue = -0.2
-      strokeStart.toValue = 1.0
-      strokeEnd.fromValue = 0.0
-      strokeEnd.toValue = 1.2
+    // Nested strokes share a head. Source-over alpha 1/n adds equal brightness
+    // steps toward the head without seams between adjacent segments.
+    for n in (1...steps).reversed() {
+      let stroke = CAShapeLayer()
+      stroke.frame = trail.bounds
+      stroke.path = track
+      stroke.fillColor = nil
+      stroke.lineWidth = geometry.lineWidth
+      stroke.lineCap = .round
+      let tint = n == 1 ? highlight : color
+      stroke.strokeColor = tint.withAlphaComponent(1 / CGFloat(n)).cgColor
+      let tail = head - travel * trailFraction * CGFloat(n) / CGFloat(steps)
+      stroke.strokeStart = min(head, tail)
+      stroke.strokeEnd = max(head, tail)
+
+      let start = CABasicAnimation(keyPath: "strokeStart")
+      start.fromValue = stroke.strokeStart
+      start.toValue = stroke.strokeStart + travel
+      let end = CABasicAnimation(keyPath: "strokeEnd")
+      end.fromValue = stroke.strokeEnd
+      end.toValue = stroke.strokeEnd + travel
+      let sweep = CAAnimationGroup()
+      sweep.animations = [start, end]
+      sweep.duration = cycleSeconds
+      sweep.repeatCount = Float(max(1, repeatCount))
+      sweep.timingFunction = CAMediaTimingFunction(name: .linear)
+      sweep.fillMode = .forwards
+      sweep.isRemovedOnCompletion = false
+      stroke.add(sweep, forKey: "edgeSweep")
+      trail.addSublayer(stroke)
     }
-
-    let sweep = CAAnimationGroup()
-    sweep.animations = [strokeStart, strokeEnd]
-    sweep.duration = cycleSeconds
-    sweep.repeatCount = Float(max(1, repeatCount))
-    sweep.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-    sweep.fillMode = .forwards
-    sweep.isRemovedOnCompletion = false
-    layer.add(sweep, forKey: "edgeSweep")
-
-    addOpacityPulseAnimation(
-      to: layer,
-      minOpacity: max(0.26, opacity * 0.48),
-      maxOpacity: min(1.0, opacity),
-      duration: max(0.2, cycleSeconds / 2.0),
-      repeatCount: max(1, repeatCount) * 2
-    )
-
-    return layer
+    return trail
   }
 
   private func buildPulseLayer(

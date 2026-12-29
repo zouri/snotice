@@ -92,9 +92,10 @@ fn handle(message: Value) -> Result<Value, String> {
             }
             Ok(Value::Null)
         }
-        Some("logs" | "triggers" | "test" | "test-result" | "sample" | "stop") => {
-            panel::ask(message)
-        }
+        Some(
+            "logs" | "triggers" | "test" | "test-result" | "sample" | "preview-tone"
+            | "tone-position" | "stop" | "quit",
+        ) => panel::ask(message),
         _ => Err("无效请求".into()),
     }
 }

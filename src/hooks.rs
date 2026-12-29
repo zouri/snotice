@@ -157,18 +157,43 @@ fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec<Val
                 if let Some(line) = cfg["line"].as_str().filter(|s| !s.trim().is_empty()) {
                     raw["message"] = json!(template(line, &values)?);
                 }
-                if raw["message"] == "" {
+                if raw["message"].as_str().unwrap_or("").trim().is_empty() {
                     return Err("弹幕不能为空".into());
                 }
                 raw["barrageColor"] = cfg["ink"].clone();
                 raw["barrageFontSize"] = cfg["size"].clone();
-                raw["barrageDuration"] = json!(cfg["speed"].as_u64().unwrap_or(6) * 1000);
+                let duration = cfg["barrageTime"].as_u64().or(cfg["speed"].as_u64());
+                raw["barrageDuration"] = json!(duration.unwrap_or(6) * 1000);
             }
             4 => {
                 if config["showSound"] != false {
-                    results.push(json!({"category":"sound","title":title,"message":"","showSound":true,
+                    let tone = match cfg["tone"].as_str() {
+                        Some(id) => {
+                            let (_, file) = id
+                                .split_once(':')
+                                .filter(|(kind, file)| {
+                                    matches!(*kind, "system" | "custom")
+                                        && !file.is_empty()
+                                        && !file.starts_with('.')
+                                        && !file.contains(['/', '\0'])
+                                })
+                                .ok_or("提示音文件名无效")?;
+                            if file.len() > 1024 {
+                                return Err("提示音文件名过长".into());
+                            }
+                            id
+                        }
+                        None => match cfg["tone"].as_u64() {
+                            Some(440) => "Pop",
+                            Some(880) => "Ping",
+                            _ => "Glass",
+                        },
+                    };
+                    results.push(
+                        json!({"category":"sound","title":title,"message":"","showSound":true,
                         "soundVolume":cfg["volume"].as_f64().unwrap_or(20.)/100.,
-                        "soundName":match cfg["tone"].as_u64(){Some(440)=>"Pop",Some(880)=>"Ping",_=>"Glass"}}));
+                        "soundName":tone}),
+                    );
                 }
                 continue;
             }
@@ -178,14 +203,34 @@ fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec<Val
         payload["showSound"] = json!(false);
         match effect {
             0 => payload["dismissSeconds"] = json!(cfg["seconds"].as_u64().unwrap_or(4)),
-            2 => payload["fillOpacity"] = json!(cfg["opacity"].as_f64().unwrap_or(16.) / 100.),
+            1 => {
+                if !cfg["edgeSpeed"].is_null() {
+                    payload["edgeSpeed"] = cfg["edgeSpeed"].clone();
+                }
+                payload["edgeTrail"] = json!(cfg["edgeTrail"].as_u64().unwrap_or(20));
+            }
+            2 => {
+                payload["fillOpacity"] = json!(cfg["opacity"].as_f64().unwrap_or(16.) / 100.);
+                payload["fillFrequency"] = json!(cfg["fillFrequency"].as_f64().unwrap_or(1.5));
+            }
             3 => {
                 if let Some(opacity) = cfg["inkOpacity"].as_f64() {
                     payload["barrageOpacity"] = json!(opacity / 100.);
                 }
+                payload["barrageBackground"] = cfg["barrageBackground"].clone();
+                payload["fontFamily"] = cfg["fontFamily"].clone();
+                payload["fontWeight"] = cfg["fontWeight"].clone();
+                payload["strokeColor"] = json!(cfg["strokeColor"].as_str().unwrap_or("#000000"));
+                payload["strokeWidth"] = json!(cfg["strokeWidth"].as_f64().unwrap_or(1.5));
+                payload["backgroundOpacity"] =
+                    json!(cfg["backgroundOpacity"].as_f64().unwrap_or(93.) / 100.);
                 payload["laneFraction"] = json!(cfg["lane"].as_f64().unwrap_or(22.) / 100.);
                 payload["barrageLane"] = json!("top");
-                payload["travelSeconds"] = json!(cfg["speed"].as_u64().unwrap_or(6));
+                let travel = match cfg["scrollSpeed"].as_u64() {
+                    Some(percent) => 600.0 / percent as f64,
+                    None => cfg["speed"].as_f64().unwrap_or(6.0),
+                };
+                payload["travelSeconds"] = json!(travel);
             }
             _ => {}
         }
@@ -240,6 +285,26 @@ pub fn validate(list: &Value) -> Result<(), String> {
             _ => return Err("触发来源无效".into()),
         }
         let cfg = &rule["cfg"];
+        if !cfg["fontFamily"].is_null()
+            && !cfg["fontFamily"]
+                .as_str()
+                .is_some_and(|name| name.len() <= 256 && !name.chars().any(char::is_control))
+        {
+            return Err("弹幕字体无效".into());
+        }
+        if !cfg["fontWeight"].is_null()
+            && !matches!(
+                cfg["fontWeight"].as_str(),
+                Some("ultraLight" | "light" | "regular" | "medium" | "semibold" | "bold" | "black")
+            )
+        {
+            return Err("弹幕字重无效".into());
+        }
+        for (key, bounds) in [("fillFrequency", 0.5..=2.5), ("strokeWidth", 0.0..=4.0)] {
+            if !cfg[key].is_null() && !cfg[key].as_f64().is_some_and(|n| bounds.contains(&n)) {
+                return Err(format!("参数越界：{key}"));
+            }
+        }
         if !cfg["edgeStyle"].is_null()
             && !crate::prefs::STYLES.contains(&cfg["edgeStyle"].as_str().unwrap_or(""))
         {
@@ -248,13 +313,18 @@ pub fn validate(list: &Value) -> Result<(), String> {
         for (k, min, max) in [
             ("edgeOpacity", 10, 100),
             ("inkOpacity", 10, 100),
+            ("backgroundOpacity", 0, 100),
             ("seconds", 1, 10),
             ("width", 2, 28),
+            ("edgeSpeed", 25, 400),
+            ("edgeTrail", 5, 50),
             ("edgeTime", 1, 8),
             ("opacity", 5, 35),
             ("fillTime", 1, 6),
             ("size", 16, 60),
             ("speed", 3, 15),
+            ("scrollSpeed", 25, 300),
+            ("barrageTime", 1, 30),
             ("lane", 10, 85),
             ("volume", 0, 100),
         ] {
@@ -262,7 +332,7 @@ pub fn validate(list: &Value) -> Result<(), String> {
                 return Err(format!("参数越界：{k}"));
             }
         }
-        for key in ["edge", "ink", "fill"] {
+        for key in ["edge", "ink", "fill", "barrageBackground", "strokeColor"] {
             if !cfg[key].is_null()
                 && !cfg[key].as_str().is_some_and(|s| {
                     s.starts_with('#')
@@ -324,7 +394,12 @@ pub fn sample(mut rule: Value) -> Result<(), String> {
     rule["id"] = json!("preview");
     rule["type"] = json!(0);
     validate(&json!([rule]))?;
-    let payloads = render(&rule, None, &crate::prefs::current())?;
+    let mut payloads = render(&rule, None, &crate::prefs::current())?;
+    for payload in &mut payloads {
+        if payload["category"] == "sound" {
+            payload["soundPreview"] = json!(true);
+        }
+    }
     if payloads.is_empty() {
         return Err("通知通道已关闭".into());
     }
@@ -363,6 +438,170 @@ mod tests {
             json!({"project":"X","unexpected":1}),
         ] {
             assert!(render(&rule, Some(&bad), &config).is_err())
+        }
+    }
+    #[test]
+    fn sound_library_and_legacy_tones() {
+        let mut r = rule();
+        r["fx"] = json!([4]);
+        r["cfg"]["volume"] = json!(35);
+        let config = notification::config(0);
+        for (tone, expected) in [
+            (json!(440), "Pop"),
+            (json!(660), "Glass"),
+            (json!(880), "Ping"),
+            (json!("system:Basso.aiff"), "system:Basso.aiff"),
+            (json!("custom:完成 2.wav"), "custom:完成 2.wav"),
+        ] {
+            r["cfg"]["tone"] = tone;
+            validate(&json!([r])).unwrap();
+            let out = render(&r, None, &config).unwrap();
+            assert_eq!(out[0]["soundName"], expected);
+            assert_eq!(out[0]["soundVolume"], 0.35);
+        }
+        for invalid in [
+            "custom:",
+            "custom:../file.wav",
+            "system:/tmp/sound",
+            "file:name",
+        ] {
+            r["cfg"]["tone"] = json!(invalid);
+            assert!(validate(&json!([r])).is_err());
+        }
+    }
+    #[test]
+    fn barrage_font_settings() {
+        let mut r = rule();
+        let config = notification::config(0);
+        r["cfg"]["fontFamily"] = json!("Songti SC");
+        for weight in ["light", "regular", "bold"] {
+            r["cfg"]["fontWeight"] = json!(weight);
+            validate(&json!([r])).unwrap();
+            let out = render(&r, None, &config).unwrap();
+            assert_eq!(out[3]["fontFamily"], "Songti SC");
+            assert_eq!(out[3]["fontWeight"], weight);
+        }
+        r["cfg"]["fontWeight"] = json!("invalid");
+        assert!(validate(&json!([r])).is_err());
+        r["cfg"]["fontWeight"] = json!("bold");
+        r["cfg"]["fontFamily"] = json!(42);
+        assert!(validate(&json!([r])).is_err());
+    }
+    #[test]
+    fn barrage_outline_defaults_and_limits() {
+        let mut r = rule();
+        let config = notification::config(0);
+        let out = render(&r, None, &config).unwrap();
+        assert_eq!(out[3]["strokeColor"], "#000000");
+        assert_eq!(out[3]["strokeWidth"], 1.5);
+        r["cfg"]["backgroundOpacity"] = json!(0);
+        r["cfg"]["strokeColor"] = json!("#224466");
+        for width in [0.0, 0.5, 4.0] {
+            r["cfg"]["strokeWidth"] = json!(width);
+            validate(&json!([r])).unwrap();
+            let out = render(&r, None, &config).unwrap();
+            assert_eq!(out[3]["strokeColor"], "#224466");
+            assert_eq!(out[3]["strokeWidth"], width);
+            assert_eq!(out[3]["backgroundOpacity"], 0.0);
+        }
+        for width in [-0.5, 4.5] {
+            r["cfg"]["strokeWidth"] = json!(width);
+            assert!(validate(&json!([r])).is_err());
+        }
+        r["cfg"]["strokeWidth"] = json!(1);
+        r["cfg"]["strokeColor"] = json!("bad");
+        assert!(validate(&json!([r])).is_err());
+    }
+    #[test]
+    fn barrage_background_is_independent_of_text() {
+        let mut r = rule();
+        let config = notification::config(0);
+        assert_eq!(
+            render(&r, None, &config).unwrap()[3]["backgroundOpacity"],
+            0.93
+        );
+        r["cfg"]["inkOpacity"] = json!(65);
+        r["cfg"]["barrageBackground"] = json!("#205080");
+        for alpha in [0, 40, 100] {
+            r["cfg"]["backgroundOpacity"] = json!(alpha);
+            validate(&json!([r])).unwrap();
+            let out = render(&r, None, &config).unwrap();
+            assert_eq!(out[3]["barrageOpacity"], 0.65);
+            assert_eq!(out[3]["barrageBackground"], "#205080");
+            assert_eq!(out[3]["backgroundOpacity"], alpha as f64 / 100.);
+        }
+        r["cfg"]["backgroundOpacity"] = json!(101);
+        assert!(validate(&json!([r])).is_err());
+        r["cfg"]["backgroundOpacity"] = json!(0);
+        r["cfg"]["barrageBackground"] = json!("invalid");
+        assert!(validate(&json!([r])).is_err());
+    }
+    #[test]
+    fn barrage_content_speed_and_lifetime() {
+        let mut r = rule();
+        let config = notification::config(0);
+        r["cfg"]["speed"] = json!(9);
+        let old = render(&r, None, &config).unwrap();
+        assert_eq!(old[3]["travelSeconds"], 9.0);
+        assert_eq!(old[3]["barrageDuration"], 9000);
+        r["cfg"]["line"] = json!("构建完成：{project}");
+        for (speed, time) in [(25, 1), (200, 1), (200, 30)] {
+            r["cfg"]["scrollSpeed"] = json!(speed);
+            r["cfg"]["barrageTime"] = json!(time);
+            validate(&json!([r])).unwrap();
+            let out = render(&r, None, &config).unwrap();
+            assert_eq!(out[3]["message"], "构建完成：App");
+            assert_eq!(out[3]["travelSeconds"], 600.0 / speed as f64);
+            assert_eq!(out[3]["barrageDuration"], time * 1000);
+        }
+        r["cfg"]["line"] = json!("");
+        let out = render(&r, None, &config).unwrap();
+        assert_eq!(out[3]["message"], out[0]["message"]);
+    }
+    #[test]
+    fn full_flash_frequency_is_independent_of_duration() {
+        let mut r = rule();
+        let config = notification::config(0);
+        assert_eq!(render(&r, None, &config).unwrap()[2]["fillFrequency"], 1.5);
+        for (hz, seconds) in [(0.5, 1), (1.7, 2), (1.7, 5), (2.5, 5)] {
+            r["cfg"]["fillFrequency"] = json!(hz);
+            r["cfg"]["fillTime"] = json!(seconds);
+            validate(&json!([r])).unwrap();
+            let out = render(&r, None, &config).unwrap();
+            assert_eq!(out[2]["fillFrequency"], hz);
+            assert_eq!(out[2]["flashDuration"], seconds * 1000);
+        }
+        for invalid in [json!(0.4), json!(2.6), json!("1.5")] {
+            r["cfg"]["fillFrequency"] = invalid;
+            assert!(validate(&json!([r])).is_err());
+        }
+    }
+    #[test]
+    fn edge_trail_defaults_and_limits() {
+        let mut r = rule();
+        let config = notification::config(0);
+        assert_eq!(render(&r, None, &config).unwrap()[1]["edgeTrail"], 20);
+        for length in [4, 5, 50, 51] {
+            r["cfg"]["edgeTrail"] = json!(length);
+            assert_eq!(validate(&json!([r])).is_ok(), (5..=50).contains(&length));
+            assert_eq!(render(&r, None, &config).unwrap()[1]["edgeTrail"], length);
+        }
+    }
+    #[test]
+    fn edge_speed_is_independent_of_duration() {
+        let mut r = rule();
+        let config = notification::config(0);
+        assert!(render(&r, None, &config).unwrap()[1]["edgeSpeed"].is_null());
+        for speed in [25, 100, 200, 400] {
+            r["cfg"]["edgeSpeed"] = json!(speed);
+            validate(&json!([r])).unwrap();
+            let out = render(&r, None, &config).unwrap();
+            assert_eq!(out[1]["edgeSpeed"], speed);
+            assert_eq!(out[1]["flashDuration"], 3000);
+        }
+        for speed in [24, 401] {
+            r["cfg"]["edgeSpeed"] = json!(speed);
+            assert!(validate(&json!([r])).is_err());
         }
     }
     #[test]

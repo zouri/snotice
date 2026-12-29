@@ -28,6 +28,12 @@ function editor(i = -1) {
   d.i = i;
   d.enabled ??= true;
   d.cfg = { ...defaults, ...d.cfg };
+  // Older rules played exactly one cycle over the configured duration.
+  d.cfg.edgeSpeed ??= Math.round(200 / d.cfg.edgeTime);
+  // Legacy speed was the number of seconds for one pass.
+  d.cfg.barrageTime ??= d.cfg.speed ?? 6;
+  d.cfg.scrollSpeed ??= Math.round(600 / (d.cfg.speed ?? 6));
+  delete d.cfg.speed;
   app.innerHTML =
     '<div class="row"><h2>' +
     (i < 0 ? '新建' : '编辑') +
@@ -147,14 +153,22 @@ function preview() {
   $('chips').innerHTML = d.fields
     .map(([k], i) => (k ? '<button onclick="insert(' + i + ')">{' + esc(k) + '}</button> ' : ''))
     .join('');
+  const message = sample();
   $('preview').innerHTML =
     '<small>效果预览 · ' +
     labels(d) +
     '</small><br><strong>' +
-    esc(sample().title) +
+    esc(message.title) +
     '</strong>　' +
-    esc(sample().body) +
-    (d.fx.includes(3) ? '<br>弹幕：' + esc(sample().line) : '');
+    esc(message.body) +
+    (d.fx.includes(3) ? '<br>弹幕：' + esc(message.line) : '');
+  updateNotificationPreview(message);
+  updateBarragePreview();
+}
+function updateNotificationPreview(message) {
+  if (!$('notification-title')) return;
+  $('notification-title').textContent = message.title;
+  $('notification-body').textContent = message.body;
 }
 function copyText(c) {
   let u = $('url').textContent;
@@ -323,7 +337,447 @@ function refreshStatus() {
   }
   if (page === 4 && !$('connection')?.open) refreshServices();
 }
+let pendingTone;
+function toneTime(seconds, precise = false) {
+  if (!Number.isFinite(seconds)) return '--:--';
+  if (precise || (seconds > 0 && seconds < 0.1)) {
+    const ms = Math.round(seconds * 1000);
+    return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0');
+  }
+  const tenths = Math.floor(seconds * 10);
+  return Math.floor(tenths / 600) + ':' + String(Math.floor(tenths / 10) % 60).padStart(2, '0') +
+    '.' + (tenths % 10);
+}
+function toneWaveform(editor, file, duration, setTimes) {
+  const toolbar = document.createElement('div');
+  toolbar.className = 'wave-toolbar';
+  const tool = (icon, label) =>
+    '<button title="' + label + '" aria-label="' + label + '">' + waveIcons[icon] + '</button>';
+  toolbar.innerHTML = tool('mouse-pointer-2', '拖选片段') + tool('hand', '平移波形') +
+    '<span class="grow tone-time"></span>' + tool('zoom-out', '缩小') +
+    '<output></output>' + tool('zoom-in', '放大') + tool('maximize-2', '显示完整波形');
+  const [select, pan, minus, plus, fit] = toolbar.querySelectorAll('button');
+  const viewport = document.createElement('div');
+  viewport.className = 'wave-viewport';
+  const wave = document.createElement('div');
+  wave.className = 'tone-wave';
+  wave.innerHTML = '<canvas width="1024" height="192" aria-label="音频波形"></canvas>' +
+    '<div class="wave-selection"><i data-edge="start"></i><i data-edge="end"></i>' +
+    '<span class="wave-head"></span></div><span class="wave-status">正在读取波形…</span>';
+  viewport.append(wave);
+  editor.append(toolbar, viewport);
+  const selection = wave.querySelector('.wave-selection');
+  const status = wave.querySelector('.wave-status');
+  const canvas = wave.querySelector('canvas');
+  let start = 0, end = duration, drag, peaks, peak;
+  let zoom = 1, offset = 0, span = duration, panning = false, center, follow = true;
+  function positionSelection() {
+    selection.style.left = 100 * (start - offset) / span + '%';
+    selection.style.width = 100 * (end - start) / span + '%';
+  }
+  function draw(left) {
+    offset = Math.max(0, Math.min(left, duration - span));
+    toolbar.querySelector('span').textContent = toneTime(offset, true) + ' – ' + toneTime(offset + span, true);
+    positionSelection();
+    if (!peaks) return;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = getComputedStyle(wave).getPropertyValue('--accent');
+    // Aggregate only the visible time span, keeping narrow transients at every scale.
+    const first = offset / duration * peaks.length;
+    const step = peaks.length / zoom / 256;
+    for (let i = 0; i < 256; i++) {
+      const stop = Math.min(peaks.length, Math.ceil(first + (i + 1) * step));
+      let amplitude = 0;
+      for (let j = Math.floor(first + i * step); j < stop; j++) amplitude = Math.max(amplitude, peaks[j]);
+      const height = Math.max(1, Math.sqrt(amplitude / peak) * 84);
+      ctx.fillRect(i * 4, 96 - height, 3, height * 2);
+    }
+  }
+  window.webkit.messageHandlers.waveform.postMessage(file).then((samples) => {
+    if (!wave.isConnected) return;
+    peaks = samples;
+    peak = Math.max(0.001, ...samples);
+    draw(offset);
+    status.remove();
+  }).catch(() => { status.textContent = '无法读取波形'; });
+
+  function setMode(move) {
+    panning = move;
+    wave.classList.toggle('panning', move);
+    select.setAttribute('aria-pressed', !move);
+    pan.setAttribute('aria-pressed', move);
+  }
+  function setZoom(value) {
+    if (zoom === 1) center = (start + end) / 2;
+    if (zoom === 1 || value === 1) setMode(value > 1);
+    zoom = value;
+    span = duration / zoom;
+    pan.disabled = minus.disabled = fit.disabled = zoom === 1;
+    plus.disabled = zoom === 32;
+    toolbar.querySelector('output').textContent = zoom + '×';
+    draw(center - span / 2);
+  }
+  select.onclick = () => setMode(false);
+  pan.onclick = () => setMode(true);
+  minus.onclick = () => setZoom(zoom / 2);
+  plus.onclick = () => setZoom(zoom * 2);
+  fit.onclick = () => setZoom(1);
+  setZoom(1);
+  const timeAt = (e) => {
+    const rect = wave.getBoundingClientRect();
+    return offset + span * Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+  };
+  wave.onpointerdown = (e) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    e.preventDefault();
+    wave.setPointerCapture(e.pointerId);
+    drag = { anchor: timeAt(e), edge: e.target.dataset.edge, id: e.pointerId, x: e.clientX, offset };
+  };
+  wave.onpointermove = (e) => {
+    if (drag?.id !== e.pointerId) return;
+    if (panning && !drag.edge) {
+      draw(drag.offset - (e.clientX - drag.x) * span / wave.getBoundingClientRect().width);
+      center = offset + span / 2;
+      follow = false;
+      return;
+    }
+    const t = timeAt(e);
+    const gap = Math.min(0.001, duration);
+    if (drag.edge === 'start') setTimes([Math.max(0, Math.min(t, end - gap)), end]);
+    else if (drag.edge === 'end') setTimes([start, Math.min(duration, Math.max(t, start + gap))]);
+    else if (Math.abs(t - drag.anchor) >= gap)
+      setTimes([Math.min(t, drag.anchor), Math.max(t, drag.anchor)]);
+  };
+  wave.onlostpointercapture = () => { drag = null; };
+  function update(a, b, valid) {
+    selection.hidden = !valid;
+    if (!valid) return;
+    const changed = a !== start ? a : b;
+    start = a;
+    end = b;
+    center = (a + b) / 2;
+    if (!drag && zoom > 1 && (changed < offset || changed > offset + span))
+      draw(changed - span / 2);
+    else positionSelection();
+  }
+  function track(seconds) {
+    if (seconds === 0) follow = true;
+    if (drag || !follow || zoom === 1) return;
+    const head = start + seconds;
+    if (head < offset || head > offset + span) {
+      draw(head - span * 0.1);
+      center = offset + span / 2;
+    }
+  }
+  return { update, track };
+}
+function toneTrimEditor(row, file, duration, savedClip, stop, save, cancel) {
+  const editor = document.createElement('div');
+  editor.className = 'tone-trim';
+  const limit = Math.ceil(duration * 1000) / 1000;
+  const wave = toneWaveform(editor, file, duration, setTimes);
+  const controls = ['起始', '结束'].map((label) => {
+    const line = document.createElement('div');
+    line.className = 'trim-line';
+    line.innerHTML = '<span>' + label + '</span><input type="range"><input type="number"><span>秒</span>';
+    const [slider, number] = line.querySelectorAll('input');
+    for (const input of [slider, number]) {
+      input.min = 0;
+      input.max = limit;
+      input.step = 0.001;
+      input.setAttribute('aria-label', label + '时间（秒）');
+    }
+    slider.oninput = () => {
+      number.value = slider.value;
+      update();
+    };
+    number.oninput = update;
+    editor.append(line);
+    return { slider, number };
+  });
+  const actions = document.createElement('div');
+  actions.className = 'row';
+  actions.innerHTML = '<button>恢复全长</button><span class="grow"></span><button>取消</button>' +
+    '<button class="primary">保存裁剪</button>';
+  editor.append(actions);
+  row.append(editor);
+  const [reset, discard, commit] = actions.querySelectorAll('button');
+  const play = row.querySelector('.tone-play');
+  const summary = actions.querySelector('span');
+  const selection = () => controls.map(({ number }) => Math.min(duration, number.valueAsNumber));
+  function update() {
+    stop();
+    for (const { slider, number } of controls) {
+      slider.value = number.value;
+      slider.style.setProperty('--ratio', slider.valueAsNumber / limit);
+    }
+    const [start, end] = selection();
+    const valid = controls.every(({ number }) => number.value && number.validity.valid) && start < end;
+    wave.update(start, end, valid);
+    play.disabled = commit.disabled = !valid;
+    summary.textContent = valid ? '片段 ' + toneTime(end - start, true) : '请检查起止时间';
+    summary.classList.toggle('danger', !valid);
+  }
+  function setTimes(times) {
+    controls.forEach(({ number }, i) => {
+      number.value = times[i] === duration ? limit : +times[i].toFixed(3);
+    });
+    update();
+  }
+  reset.onclick = () => setTimes([0, duration]);
+  discard.onclick = cancel;
+  commit.onclick = () => save(selection());
+  setTimes(savedClip || [0, duration]);
+  row.scrollIntoView({ block: 'nearest' });
+  return { selection, track: wave.track };
+}
+function setupTonePreview(cfg) {
+  const tone = $('sound-tone');
+  if (!tone) return;
+  let library;
+  function populate(withDurations = false) {
+    library = call('sounds', withDurations);
+    tone.replaceChildren();
+    for (const kind of ['system', 'custom']) {
+      if (!library[kind].length) continue;
+      const group = document.createElement('optgroup');
+      group.label = kind === 'system' ? 'macOS 系统提示音' : '自定义音频';
+      for (const file of library[kind]) {
+        const label = kind === 'system' ? file.replace(/\.[^.]+$/, '') : library.names[file];
+        group.append(new Option(label, kind + ':' + file));
+      }
+      tone.append(group);
+    }
+    const selected = typeof cfg.tone === 'string' ? cfg.tone :
+      'system:' + ({ 440: 'Pop', 880: 'Ping' }[cfg.tone] || 'Glass') + '.aiff';
+    if (![...tone.options].some((option) => option.value === selected))
+      tone.add(new Option(selected.split(':').slice(1).join(':') + '（文件缺失）', selected));
+    tone.value = selected;
+  }
+  populate();
+  const modal = $('tone-manager');
+  let playing, playbackTimer;
+  function showPlayback(button, active) {
+    button.title = active ? '停止' : '试听';
+    button.setAttribute('aria-label', button.title);
+    button.innerHTML = active ? '<span class="tone-stop"></span>' : pauseIcons[1];
+    button.parentElement.querySelector('.tone-progress').hidden = !active;
+    button.parentElement.classList.toggle('is-playing', active);
+  }
+  function resetPlayback() {
+    clearInterval(playbackTimer);
+    if (playing) showPlayback(playing, false);
+    playing = null;
+  }
+  function stopPlayback() {
+    if (!playing) return;
+    resetPlayback();
+    call('preview-tone', null);
+  }
+  modal.onclose = stopPlayback;
+  function renderLibrary() {
+    stopPlayback();
+    const list = $('tone-files');
+    list.replaceChildren();
+    $('tone-error').textContent = '';
+    if (!library.custom.length) list.textContent = '暂无自定义提示音';
+    for (const file of library.custom) {
+      const name = library.names[file];
+      const id = 'custom:' + file;
+      const duration = library.durations[file];
+      const clip = library.clips[file];
+      let trimEditor;
+      const users = items.filter((a) => a.cfg?.tone === id).map((a) => a.name);
+      const row = document.createElement('div');
+      row.className = 'tone-file';
+      row.innerHTML = '<button class="tone-play"></button>' +
+        '<div class="grow"><strong></strong><div class="muted"></div></div>' +
+        '<span class="tone-time"></span>' +
+        '<button class="trim-toggle">裁剪</button>' +
+        '<button title="重命名" aria-label="重命名">' + actionIcons[0] + '</button>' +
+        '<button class="danger" title="删除" aria-label="删除">' + trashIcon + '</button>' +
+        '<div class="tone-progress" hidden><output class="tone-time"></output>' +
+        '<input type="range" min="0" step="any" aria-label="试听进度"></div>';
+      row.querySelector('strong').textContent = name;
+      row.querySelector('.tone-time').textContent = toneTime(duration);
+      row.querySelector('.muted').textContent = [
+        clip ? toneTime(clip[0]) + ' 至 ' + toneTime(clip[1]) : '',
+        users.length ? '使用中：' + users.join('、') : '',
+      ].filter(Boolean).join(' · ');
+      const [play, trim, rename, remove] = row.querySelectorAll('button');
+      const seek = row.querySelector('input');
+      const elapsed = row.querySelector('output');
+      let dragging = false, origin, nextSync;
+      function paint(seconds) {
+        seek.value = seconds;
+        const ratio = seek.valueAsNumber / seek.max;
+        seek.style.setProperty('--ratio', ratio);
+        row.style.setProperty('--playhead', ratio * 100 + '%');
+        trimEditor?.track(seek.valueAsNumber);
+        elapsed.textContent = toneTime(seek.valueAsNumber);
+        seek.setAttribute('aria-valuetext', elapsed.textContent + ' / ' + toneTime(+seek.max));
+      }
+      function sync(position) {
+        try {
+          const current = call('tone-position', position);
+          if (current < 0) return resetPlayback();
+          origin = performance.now() - current * 1000;
+          nextSync = performance.now() + 600;
+          paint(current);
+        } catch (e) {
+          resetPlayback();
+          $('tone-error').textContent = e.message;
+        }
+      }
+      seek.oninput = () => {
+        dragging = true;
+        paint(seek.valueAsNumber);
+      };
+      seek.onchange = () => {
+        dragging = false;
+        if (playing === play) sync(seek.valueAsNumber);
+      };
+      seek.onpointercancel = () => { dragging = false; };
+      showPlayback(play, false);
+      play.onclick = () => {
+        $('tone-error').textContent = '';
+        try {
+          if (playing === play) return stopPlayback();
+          stopPlayback();
+          const seconds = call('preview-tone', file, cfg.volume, trimEditor?.selection());
+          playing = play;
+          showPlayback(play, true);
+          row.scrollIntoView({ block: 'nearest' });
+          seek.max = seconds;
+          dragging = false;
+          paint(0);
+          origin = performance.now();
+          nextSync = origin + 600;
+          // Interpolate locally between native clock reads to keep dragging responsive.
+          playbackTimer = setInterval(() => {
+            if (!modal.open || !modal.isConnected) return stopPlayback();
+            if (dragging) return;
+            const now = performance.now();
+            const position = (now - origin) / 1000;
+            if (now >= nextSync || position >= seconds) sync(null);
+            else paint(position);
+          }, 50);
+        } catch (e) {
+          $('tone-error').textContent = e.message;
+        }
+      };
+      trim.disabled = !duration;
+      trim.onclick = () => {
+        $('tone-error').textContent = '';
+        trim.hidden = rename.hidden = remove.hidden = true;
+        trimEditor = toneTrimEditor(row, file, duration, clip, stopPlayback, (times) => {
+          try {
+            stopPlayback();
+            call('trim-sound', file, times);
+            populate(true);
+            renderLibrary();
+          } catch (e) {
+            $('tone-error').textContent = e.message;
+          }
+        }, renderLibrary);
+      };
+      rename.onclick = () => {
+        stopPlayback();
+        row.innerHTML = '<input class="grow" aria-label="提示音名称" maxlength="120">' +
+          '<button>取消</button><button class="primary">保存</button>';
+        const input = row.querySelector('input');
+        input.value = name;
+        input.select();
+        const [cancel, save] = row.querySelectorAll('button');
+        cancel.onclick = renderLibrary;
+        input.onkeydown = (event) => {
+          if (event.isComposing) return;
+          if (event.key === 'Enter') save.click();
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            renderLibrary();
+          }
+        };
+        save.onclick = () => {
+          try {
+            call('rename-sound', file, input.value.trim());
+            populate(true);
+            renderLibrary();
+          } catch (e) {
+            $('tone-error').textContent = e.message;
+          }
+        };
+      };
+      remove.onclick = () => {
+        if (users.length) {
+          $('tone-error').textContent = '请先为使用此音频的触发器更换提示音并保存。';
+          return;
+        }
+        stopPlayback();
+        if (!confirm('将“' + name + '”移到废纸篓？原始音频文件不会被删除。')) return;
+        try {
+          call('delete-sound', file);
+          if (cfg.tone === id) cfg.tone = defaults.tone;
+          populate(true);
+          renderLibrary();
+        } catch (e) {
+          $('tone-error').textContent = e.message;
+        }
+      };
+      list.append(row);
+    }
+  }
+  $('manage-tones').onclick = () => {
+    clearTimeout(pendingTone);
+    call('preview-tone', null);
+    populate(true);
+    renderLibrary();
+    modal.showModal();
+  };
+  const volume = $('range-volume');
+  const number = volume.nextElementSibling.querySelector('input');
+  let lastPlayed = -Infinity;
+  function listen() {
+    clearTimeout(pendingTone);
+    if (!tone.isConnected || !tone.closest('details').open) return;
+    lastPlayed = performance.now();
+    try {
+      // Incomplete templates in other effects must not block sound adjustments.
+      call('sample', {
+        name: '试听', enabled: true, fields: [], body: '', fx: [4],
+        cfg: { tone: cfg.tone, volume: cfg.volume },
+      });
+    } catch (e) {
+      note(e.message);
+    }
+  }
+  tone.onchange = () => {
+    cfg.tone = tone.value;
+    listen();
+  };
+  $('import-tone').onclick = () => {
+    clearTimeout(pendingTone);
+    try {
+      const file = call('import-sound');
+      if (!file) return;
+      cfg.tone = 'custom:' + file;
+      populate();
+      listen();
+    } catch (e) {
+      note(e.message);
+    }
+  };
+  volume.closest('.setting').oninput = (event) => {
+    clearTimeout(pendingTone);
+    if (event.target === number && !number.value) return;
+    const wait = event.target === number ? 180 : 300 - (performance.now() - lastPlayed);
+    if (wait <= 0 || cfg.volume === 0) listen();
+    else pendingTone = setTimeout(listen, wait);
+  };
+}
 function playSample(set = d.fx) {
+  clearTimeout(pendingTone);
   try {
     const { logs, ...rule } = d;
     call('sample', { ...rule, name: rule.name || '预览', fx: set });
@@ -333,6 +787,7 @@ function playSample(set = d.fx) {
   }
 }
 function stopEffects() {
+  clearTimeout(pendingTone);
   call('stop');
 }
 async function fire() {
@@ -578,39 +1033,277 @@ const defaults = {
   edge: '#2675ed',
   width: 8,
   edgeTime: 2,
+  edgeTrail: 20,
   fill: '#ff763d',
   opacity: 16,
   fillTime: 2,
+  fillFrequency: 1.5,
   ink: '#ffdd59',
+  fontFamily: '',
+  fontWeight: 'bold',
+  strokeColor: '#000000',
+  strokeWidth: 1.5,
+  barrageBackground: '#10212e',
+  backgroundOpacity: 93,
   size: 32,
-  speed: 6,
   lane: 22,
   line: '',
-  tone: 660,
+  tone: 'system:Glass.aiff',
   volume: 20,
 };
 let active = 0;
+let installedFonts;
+const fontFace = (family) => family ? JSON.stringify(family) + ', system-ui' : 'system-ui';
+const fontWeights = { ultraLight: 100, light: 300, regular: 400, medium: 500, semibold: 600, bold: 700, black: 900 };
+function updateBarragePreview(family = d.cfg.fontFamily) {
+  const text = $('barrage-text');
+  if (!text) return;
+  const cfg = d.cfg;
+  const alpha = cfg.backgroundOpacity / 100;
+  const message = sample().line || 'SNotice 弹幕预览';
+  if (text.textContent !== message) text.textContent = message;
+  Object.assign(text.parentElement.style, {
+    backgroundColor: cfg.barrageBackground + Math.round(alpha * 255).toString(16).padStart(2, '0'),
+    borderColor: 'rgba(255,255,255,' + alpha * 0.2 + ')',
+  });
+  Object.assign(text.style, {
+    fontFamily: fontFace(family),
+    fontWeight: fontWeights[cfg.fontWeight],
+    fontSize: cfg.size + 'px',
+    color: cfg.ink,
+    opacity: cfg.inkOpacity / 100,
+    webkitTextStroke: 2 * cfg.strokeWidth + 'px ' + cfg.strokeColor,
+  });
+}
+function setupFontPicker(cfg) {
+  const input = $('font-search');
+  if (!input) return;
+  const list = $('font-list');
+  installedFonts ??= call('fonts');
+  const fonts = [['', '系统字体'], ...installedFonts];
+  if (!fonts.some(([family]) => family === cfg.fontFamily))
+    fonts.push([cfg.fontFamily, cfg.fontFamily + '（未安装）']);
+  let matches, activeIndex;
+  function close() {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    input.value = fonts.find(([family]) => family === cfg.fontFamily)[1];
+    input.style.fontFamily = fontFace(cfg.fontFamily);
+    updateBarragePreview();
+  }
+  function highlight(index) {
+    list.children[activeIndex]?.classList.remove('highlight');
+    activeIndex = index;
+    const item = list.children[index];
+    updateBarragePreview(matches[index]?.[0]);
+    if (!item) return input.removeAttribute('aria-activedescendant');
+    item.classList.add('highlight');
+    input.setAttribute('aria-activedescendant', item.id);
+    if (item.offsetTop < list.scrollTop) list.scrollTop = item.offsetTop;
+    else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight)
+      list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight;
+  }
+  function filter() {
+    const normalize = (s) => s.toLowerCase().replace(/[\s-]/g, '');
+    const query = normalize(input.value);
+    matches = fonts.filter((names) => names.some((name) => normalize(name).includes(query)));
+    list.replaceChildren(...matches.map(([family, name], index) => {
+      const item = document.createElement('div');
+      item.id = 'font-option-' + index;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', family === cfg.fontFamily);
+      item.style.fontFamily = fontFace(family);
+      item.onmouseenter = () => updateBarragePreview(family);
+      item.textContent = name;
+      item.onclick = () => choose(index);
+      return item;
+    }));
+    if (!matches.length) list.textContent = '未找到匹配的字体';
+    list.scrollTop = 0;
+    highlight(query ? 0 : matches.findIndex(([family]) => family === cfg.fontFamily));
+  }
+  function choose(index) {
+    if (!matches[index]) return;
+    cfg.fontFamily = matches[index][0];
+    input.blur();
+  }
+  input.onfocus = () => {
+    // Keep the live preview visible above the font choices, even in a short window.
+    const bottom = app.getBoundingClientRect().bottom;
+    if (bottom - input.getBoundingClientRect().bottom < 320)
+      input.scrollIntoView({ block: 'start' });
+    list.style.maxHeight = Math.min(248, bottom - input.getBoundingClientRect().bottom - 16) + 'px';
+    input.value = '';
+    input.style.fontFamily = 'system-ui';
+    input.setAttribute('aria-expanded', 'true');
+    list.hidden = false;
+    filter();
+  };
+  list.onmousedown = (e) => e.preventDefault();
+  list.onmouseleave = () => updateBarragePreview(matches[activeIndex]?.[0]);
+  input.oninput = filter;
+  input.onblur = close;
+  input.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') input.blur();
+    else if (e.key === 'Enter') choose(activeIndex);
+    else if (e.key === 'ArrowDown') highlight(Math.min(matches.length - 1, activeIndex + 1));
+    else if (e.key === 'ArrowUp') highlight(Math.max(0, activeIndex - 1));
+    else return;
+    e.preventDefault();
+  };
+  close();
+}
+function drawEdgePreview(ctx, w, h, cfg, phase) {
+  const line = cfg.width * 0.55;
+  const inset = line * 0.65 + 3;
+  const radius = Math.min(24, Math.max(10, line * 2));
+  const path = new Path2D();
+  path.roundRect(inset, inset, w - 2 * inset, h - 2 * inset, radius);
+  const length = 2 * (w + h - 4 * inset) + (2 * Math.PI - 8) * radius;
+  const pulse = (1 - Math.cos(phase * 2 * Math.PI)) / 2;
+  ctx.lineWidth = line;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = ctx.shadowColor = cfg.edge;
+  ctx.shadowBlur = Math.max(6, line * 1.7) * devicePixelRatio;
+  ctx.canvas.style.opacity = cfg.edgeOpacity / 100;
+
+  function sweep(head, direction) {
+    // Match the native nested strokes: a fixed head and progressively shorter tails.
+    const trail = length * cfg.edgeTrail / 100;
+    for (let i = 32; i > 0; i--) {
+      const segment = trail * i / 32;
+      ctx.globalAlpha = 1 / i;
+      ctx.setLineDash([segment, length - segment]);
+      ctx.lineDashOffset = (direction > 0 ? segment : 0) - head * length;
+      ctx.stroke(path);
+    }
+  }
+  switch (cfg.edgeStyle) {
+    case 'sweep':
+    case 'dual':
+      ctx.shadowBlur = 0;
+      sweep(phase, 1);
+      if (cfg.edgeStyle === 'dual') {
+        ctx.strokeStyle = 'color-mix(in srgb, ' + cfg.edge + ' 65%, white)';
+        sweep(0.5 - phase, -1);
+      }
+      return;
+    case 'pulse':
+      ctx.globalAlpha = 0.28 + 0.72 * pulse;
+      ctx.lineWidth *= 0.75 + 0.45 * pulse;
+      break;
+    case 'dash':
+      ctx.setLineDash([Math.max(4, line * 1.2), Math.max(6, line * 2.1)]);
+      ctx.lineDashOffset = -phase * Math.max(50, line * 14);
+      ctx.globalAlpha = 0.55 + 0.45 * pulse;
+      break;
+    case 'corner': {
+      const arc = radius * Math.PI / 2;
+      const limit = Math.min(w, h) / 2 - inset - radius - line / 2;
+      const arm = Math.min(limit, Math.max(14, line * 2)) * (0.3 + 0.7 * pulse);
+      const corner = arc + 2 * arm;
+      const gap = (side) => side - 2 * (inset + radius + arm);
+      ctx.setLineDash([corner, gap(w), corner, gap(h)]);
+      ctx.lineDashOffset = corner - arm;
+      ctx.globalAlpha = 0.45 + 0.55 * pulse;
+      break;
+    }
+    case 'rainbow': {
+      const gradient = ctx.createConicGradient(phase * 2 * Math.PI, w / 2, h / 2);
+      for (let i = 0; i <= 6; i++) gradient.addColorStop(i / 6, 'hsl(' + i * 60 + ' 90% 60%)');
+      ctx.strokeStyle = gradient;
+      break;
+    }
+  }
+  ctx.stroke(path);
+}
+
+function setupFlashPreview(kind, cfg) {
+  const canvas = $(kind + '-preview');
+  if (!canvas) return;
+  const details = canvas.closest('details');
+  const ctx = canvas.getContext('2d');
+  const edge = kind === 'edge';
+  let phase = 0, elapsed = 0, previous, frame;
+  function draw(now) {
+    if (!canvas.isConnected || !details.open) return;
+    frame = requestAnimationFrame(draw);
+    const rect = canvas.getBoundingClientRect();
+    if (rect.bottom <= 0 || rect.top >= innerHeight) {
+      previous = undefined;
+      return;
+    }
+    const delta = previous == null ? 0 : (now - previous) / 1000;
+    previous = now;
+    elapsed += delta;
+    phase += delta * (edge ? cfg.edgeSpeed / 200 : cfg.fillFrequency);
+    const duration = edge ? cfg.edgeTime : cfg.fillTime;
+    if (elapsed >= duration + 0.45) elapsed = phase = 0;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const scale = devicePixelRatio;
+    if (canvas.width !== Math.round(w * scale) || canvas.height !== Math.round(h * scale)) {
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    }
+    ctx.clearRect(0, 0, w, h);
+    if (elapsed < duration && w && h) {
+      ctx.save();
+      if (edge) drawEdgePreview(ctx, w, h, cfg, phase % 1);
+      else {
+        const t = phase % 1;
+        const intensity = t < 0.3 ? t / 0.3 : Math.max(0, (0.85 - t) / 0.55);
+        ctx.globalAlpha = cfg.opacity / 100 * (1 - Math.cos(Math.PI * intensity)) / 2;
+        ctx.fillStyle = cfg.fill;
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.restore();
+    }
+  }
+  function start() {
+    cancelAnimationFrame(frame);
+    previous = undefined;
+    elapsed = phase = 0;
+    if (details.open) frame = requestAnimationFrame(draw);
+  }
+  details.ontoggle = start;
+  details.oninput = () => { elapsed = 0; };
+  start();
+}
+
+function updateTrailVisibility() {
+  const slider = $('range-edgeTrail');
+  if (slider) slider.closest('.setting').style.display = ['sweep', 'dual'].includes(d.cfg.edgeStyle) ? '' : 'none';
+}
 function setup(n) {
   active = d.fx.includes(n) ? n : d.fx[0];
   const cfg = d.cfg;
-  function range(k, label, min, max, unit) {
+  function range(k, label, min, max, unit, step = 1) {
     return (
-      '<label class="setting">' +
+      '<div class="setting"><label for="range-' +
+      k +
+      '">' +
       label +
-      '<input type="range" min="' +
+      '</label><input type="range" id="range-' +
+      k +
+      '" min="' +
       min +
       '" max="' +
       max +
+      '" step="' +
+      step +
       '" value="' +
       cfg[k] +
-      '" oninput="d.cfg.' +
+      '" data-setting="' +
       k +
-      '=+this.value;this.nextElementSibling.textContent=this.value+this.dataset.unit" data-unit="' +
+      '"><span class="range-value"><input type="number" aria-label="' +
+      label +
       unit +
-      '"><output>' +
-      cfg[k] +
+      '">' +
       unit +
-      '</output></label>'
+      '</span></div>'
     );
   }
   function color(k, label) {
@@ -640,7 +1333,15 @@ function setup(n) {
     );
   }
   const options = [
-    template('title', '通知标题', '默认使用触发器名称') + range('seconds', '停留时间', 1, 10, ' 秒'),
+    '<div class="notification-preview"><div class="notification-stage">' +
+      '<div class="notification-banner"><div class="logo" aria-hidden="true"></div>' +
+      '<div class="notification-copy"><span class="notification-time">现在</span>' +
+      '<strong id="notification-title"></strong><div id="notification-body"></div></div>' +
+      '</div></div></div>' +
+      template('title', '通知标题', '默认使用触发器名称') +
+      '<div id="notification-fields"></div>' +
+      range('seconds', '停留时间', 1, 10, ' 秒'),
+    '<div class="flash-preview"><div class="edge-stage"><canvas id="edge-preview" aria-label="边缘闪光预览"></canvas></div></div>' +
     selectRow(
       '边缘样式',
       cfg.edgeStyle,
@@ -652,38 +1353,56 @@ function setup(n) {
         corner: '四角',
         rainbow: '彩虹',
       },
-      'd.cfg.edgeStyle=this.value',
+      'd.cfg.edgeStyle=this.value;updateTrailVisibility()',
       'setting',
     ) +
       color('edge', '边缘颜色') +
       range('edgeOpacity', '不透明度', 10, 100, '%') +
       range('width', '线条宽度', 2, 28, ' px') +
+      range('edgeTrail', '拖尾长度', 5, 50, '%') +
+      range('edgeSpeed', '动画速度', 25, 400, '%') +
       range('edgeTime', '持续时间', 1, 8, ' 秒'),
-    color('fill', '闪光颜色') +
+    '<div class="flash-preview"><canvas id="fill-preview" aria-label="全屏闪光预览"></canvas></div>' +
+      color('fill', '闪光颜色') +
       range('opacity', '不透明度', 5, 35, '%') +
+      range('fillFrequency', '闪烁频率', 0.5, 2.5, ' Hz', 0.1) +
       range('fillTime', '持续时间', 1, 6, ' 秒'),
-    template('line', '弹幕内容', '默认使用下方通知内容') +
-      color('ink', '文字颜色') +
-      range('inkOpacity', '不透明度', 10, 100, '%') +
+    '<div id="barrage-preview"><div class="barrage-stage"><div class="barrage-bubble">' +
+      '<span id="barrage-text"></span></div></div></div>' +
+      template('line', '弹幕内容', '默认使用下方通知内容') +
+      '<div class="setting"><label for="font-search">字体</label><div class="font-picker">' +
+      '<input id="font-search" role="combobox" aria-autocomplete="list" aria-controls="font-list" ' +
+      'placeholder="搜索字体" autocomplete="off" spellcheck="false">' +
+      '<div id="font-list" role="listbox" aria-label="字体" hidden></div></div></div>' +
+      selectRow(
+        '字重',
+        cfg.fontWeight,
+        { ultraLight: '极细', light: '细体', regular: '常规', medium: '中等', semibold: '半粗', bold: '粗体', black: '特粗' },
+        'd.cfg.fontWeight=this.value',
+        'setting',
+      ) +
       range('size', '字号', 16, 60, ' px') +
-      range('speed', '穿屏时间', 3, 15, ' 秒') +
+      color('ink', '文字颜色') +
+      range('inkOpacity', '文字不透明度', 10, 100, '%') +
+      color('strokeColor', '描边颜色') +
+      range('strokeWidth', '描边粗细', 0, 4, ' px', 0.5) +
+      color('barrageBackground', '背景颜色') +
+      range('backgroundOpacity', '背景不透明度', 0, 100, '%') +
+      range('scrollSpeed', '滚动速度', 25, 300, '%') +
+      range('barrageTime', '持续时间', 1, 30, ' 秒') +
       range('lane', '距顶部', 10, 85, '%'),
-    '<label class="setting">提示音<select onchange="d.cfg.tone=+this.value">' +
-      [440, 660, 880]
-        .map(
-          (v, i) =>
-            '<option value="' +
-            v +
-            '" ' +
-            (cfg.tone === v ? 'selected' : '') +
-            '>' +
-            ['低鸣', '清铃', '高音'][i] +
-            '</option>',
-        )
-        .join('') +
-      '</select></label>' +
+    '<div class="setting"><label for="sound-tone">提示音</label>' +
+      '<div class="tone-picker"><select id="sound-tone"></select>' +
+      '<button id="import-tone">导入音频…</button><button id="manage-tones">管理</button></div></div>' +
+      '<dialog id="tone-manager" aria-labelledby="tone-title"><div class="row">' +
+      '<h2 id="tone-title">自定义提示音</h2><button onclick="this.closest(\'dialog\').close()">完成</button></div>' +
+      '<div id="tone-files"></div><div id="tone-error" class="danger" role="alert"></div></dialog>' +
       range('volume', '音量', 0, 100, '%'),
   ];
+  // Keep a single shared body editor when switching or collapsing effects.
+  const body = $('body');
+  const fields = [body.previousElementSibling, body, $('chips')];
+  $('config').after(...fields);
   $('config').innerHTML = d.fx
     .map(
       (i) =>
@@ -700,6 +1419,75 @@ function setup(n) {
         '</button></div></details>',
     )
     .join('');
+  const slot = $('notification-fields');
+  if (slot) {
+    const notification = slot.closest('details');
+    notification.querySelector('.logo').innerHTML =
+      document.querySelector('.brand .logo').innerHTML.replaceAll('echo-', 'banner-');
+    const placeFields = () => {
+      if (!notification.isConnected) return;
+      if (notification.open) slot.append(...fields);
+      else $('config').after(...fields);
+    };
+    notification.ontoggle = placeFields;
+    placeFields();
+    updateNotificationPreview(sample());
+  }
+  updateTrailVisibility();
+  setupFontPicker(cfg);
+  for (const slider of $('config').querySelectorAll('input[type="range"]')) {
+    const number = slider.nextElementSibling.querySelector('input');
+    number.min = slider.min;
+    number.max = slider.max;
+    number.step = slider.step;
+    const update = () => {
+      const ratio = (slider.valueAsNumber - slider.min) / (slider.max - slider.min);
+      slider.style.setProperty('--ratio', ratio);
+      cfg[slider.dataset.setting] = slider.valueAsNumber;
+    };
+    slider.oninput = () => {
+      number.value = slider.value;
+      update();
+    };
+    number.oninput = () => {
+      if (!number.value) return;
+      // Let the range enforce bounds and step without rewriting a partial entry.
+      slider.value = number.value;
+      update();
+    };
+    const commit = () => (number.value = slider.value);
+    number.onblur = commit;
+    number.onkeydown = (e) => {
+      if (e.key !== 'Enter') return;
+      commit();
+      number.blur();
+    };
+    slider.oninput();
+  }
+  setupFlashPreview('edge', cfg);
+  setupFlashPreview('fill', cfg);
+  setupTonePreview(cfg);
+  const barrage = $('barrage-preview')?.closest('details');
+  if (barrage) {
+    // Match the native six-second pass at 100%. Start midway so the text is visible immediately.
+    const motion = barrage.querySelector('.barrage-bubble').animate(
+      [
+        { left: '100%', transform: 'translateX(0%)' },
+        { left: '0%', transform: 'translateX(-100%)' },
+      ],
+      { duration: 6000, iterations: Infinity, easing: 'linear', delay: -3000 },
+    );
+    motion.playbackRate = cfg.scrollSpeed / 100;
+    barrage.oninput = (e) => {
+      if (e.target.closest('.setting')?.querySelector('#range-scrollSpeed')) {
+        motion.playbackRate = cfg.scrollSpeed / 100;
+        return;
+      }
+      if (e.target.id !== 'font-search') updateBarragePreview();
+    };
+    barrage.onchange = () => updateBarragePreview();
+    updateBarragePreview();
+  }
 }
 function renderMessage(obj) {
   const fill = (t) => t.replace(/\{([^{}]+)\}/g, (_, k) => (Object.hasOwn(obj, k) ? obj[k] : '')).trim();
@@ -1121,37 +1909,31 @@ function inputRow(label, id, v) {
 function shortcutEditor() {
   $('params').hidden = true;
   $('body').previousElementSibling.querySelector('small').hidden = true;
-  const modifiers = ['⌃', '⌥', '⇧', '⌘'];
-  const keys = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'];
   $('name').insertAdjacentHTML(
     'afterend',
-    '<h3>全局快捷键</h3><div class="row" id="shortcut">' +
-      ['Control', 'Option', 'Shift', 'Command']
-        .map(
-          (label, i) =>
-            '<label><input type="checkbox" value="' +
-            modifiers[i] +
-            '" ' +
-            (d.shortcut.includes(modifiers[i]) ? 'checked' : '') +
-            '>' +
-            modifiers[i] +
-            ' ' +
-            label +
-            '</label>',
-        )
-        .join('') +
-      '<select aria-label="主键">' +
-      keys.map((k) => '<option>' + k + '</option>').join('') +
-      '</select><strong id="combo"></strong></div>',
+    '<h3><label for="shortcut">全局快捷键</label></h3>' +
+      '<input id="shortcut" readonly placeholder="请按下组合键" title="点击录入快捷键">',
   );
-  const row = $('shortcut'),
-    key = row.querySelector('select');
-  key.value = d.shortcut.slice(-1);
-  row.onchange = () => {
-    d.shortcut = [...row.querySelectorAll('input:checked')].map((el) => el.value).join('') + key.value;
-    $('combo').textContent = d.shortcut;
+  const field = $('shortcut');
+  field.value = d.shortcut;
+  field.onfocus = () => (field.value = '');
+  field.onblur = () => (field.value = d.shortcut);
+  const modifiers = (e) =>
+    (e.ctrlKey ? '⌃' : '') + (e.altKey ? '⌥' : '') + (e.shiftKey ? '⇧' : '') + (e.metaKey ? '⌘' : '');
+  field.onkeyup = (e) => (field.value = modifiers(e));
+  field.onkeydown = (e) => {
+    if (e.key === 'Tab') return;
+    e.preventDefault();
+    if (e.repeat) return;
+    if (e.key === 'Escape') return field.blur();
+    field.value = modifiers(e);
+    if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+    // Match Carbon's ANSI key positions even when Option changes the typed character.
+    if (!/^(Key[A-Z]|Digit[0-9])$/.test(e.code) || !(e.ctrlKey || e.altKey || e.metaKey))
+      return note('请按住 Control、Option 或 Command 中的至少一个，再按字母或数字键');
+    d.shortcut = field.value + e.code.slice(-1);
+    field.blur();
   };
-  row.onchange();
 }
 function edit(i = -1, t = 0, builtin = true, remoteIndex = -1) {
   start(0);
@@ -1215,7 +1997,7 @@ function checkSource() {
   if (d.type !== 2) delete d.rule;
   if (!d.type) return true;
   if (d.type === 3) {
-    if (!/[⌃⌥⌘]/.test(d.shortcut)) return note('请至少选择 Control、Option 或 Command');
+    if (!/[⌃⌥⌘]/.test(d.shortcut)) return note('请录入包含 Control、Option 或 Command 的快捷键');
     return true;
   }
   if (d.type === 1) {
@@ -1365,11 +2147,11 @@ function selectRow(label, value, choices, action, style = 'switchrow') {
       .map(
         ([key, text]) =>
           '<option value="' +
-          key +
+          esc(key) +
           '"' +
           (String(value) === key ? ' selected' : '') +
           '>' +
-          text +
+          esc(text) +
           '</option>',
       )
       .join('') +
