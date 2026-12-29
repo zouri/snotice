@@ -140,6 +140,10 @@ fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec<Val
                 raw["category"] = json!("flash_edge");
                 raw["flashColor"] = cfg["edge"].clone();
                 raw["edgeWidth"] = cfg["width"].clone();
+                raw["edgeStyle"] = cfg["edgeStyle"].clone();
+                if let Some(opacity) = cfg["edgeOpacity"].as_f64() {
+                    raw["edgeOpacity"] = json!(opacity / 100.);
+                }
                 raw["flashDuration"] = json!(cfg["edgeTime"].as_u64().unwrap_or(2) * 1000);
                 raw["edgeRepeat"] = json!(1);
             }
@@ -176,6 +180,9 @@ fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec<Val
             0 => payload["dismissSeconds"] = json!(cfg["seconds"].as_u64().unwrap_or(4)),
             2 => payload["fillOpacity"] = json!(cfg["opacity"].as_f64().unwrap_or(16.) / 100.),
             3 => {
+                if let Some(opacity) = cfg["inkOpacity"].as_f64() {
+                    payload["barrageOpacity"] = json!(opacity / 100.);
+                }
                 payload["laneFraction"] = json!(cfg["lane"].as_f64().unwrap_or(22.) / 100.);
                 payload["barrageLane"] = json!("top");
                 payload["travelSeconds"] = json!(cfg["speed"].as_u64().unwrap_or(6));
@@ -201,6 +208,7 @@ pub fn validate(list: &Value) -> Result<(), String> {
     }
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
+    let mut shortcuts = HashSet::new();
     for rule in rules {
         let id = rule["id"].as_str().unwrap_or("");
         let name = rule["name"].as_str().unwrap_or("").trim();
@@ -214,6 +222,15 @@ pub fn validate(list: &Value) -> Result<(), String> {
         }
         match rule["type"].as_u64() {
             Some(0) => {}
+            Some(3) => {
+                let tag = crate::hotkeys::tag(rule).ok_or("请选择有效的快捷键")?;
+                if rule["fields"] != json!([]) {
+                    return Err("快捷键触发器不接受输入参数".into());
+                }
+                if rule["enabled"] == true && !shortcuts.insert(tag) {
+                    return Err("快捷键已被其他触发器使用".into());
+                }
+            }
             Some(1) if rule["groupId"].as_str().is_some_and(valid_id) => {}
             Some(2)
                 if (rule["builtin"] == true || rule["remoteId"].as_str().is_some_and(valid_id))
@@ -223,7 +240,14 @@ pub fn validate(list: &Value) -> Result<(), String> {
             _ => return Err("触发来源无效".into()),
         }
         let cfg = &rule["cfg"];
+        if !cfg["edgeStyle"].is_null()
+            && !crate::prefs::STYLES.contains(&cfg["edgeStyle"].as_str().unwrap_or(""))
+        {
+            return Err("边缘样式无效".into());
+        }
         for (k, min, max) in [
+            ("edgeOpacity", 10, 100),
+            ("inkOpacity", 10, 100),
             ("seconds", 1, 10),
             ("width", 2, 28),
             ("edgeTime", 1, 8),
@@ -340,6 +364,26 @@ mod tests {
         ] {
             assert!(render(&rule, Some(&bad), &config).is_err())
         }
+    }
+    #[test]
+    fn local_effects_respect_global_channels_and_screen() {
+        let mut r = rule();
+        r["cfg"]["edgeStyle"] = json!("rainbow");
+        r["cfg"]["edgeOpacity"] = json!(60);
+        r["cfg"]["inkOpacity"] = json!(75);
+        let mut config = notification::config(0);
+        config["display"] = json!("cursor");
+        let out = render(&r, None, &config).unwrap();
+        assert_eq!(out[1]["edgeStyle"], "rainbow");
+        assert_eq!(out[1]["edgeOpacity"], 0.6);
+        assert_eq!(out[3]["barrageOpacity"], 0.75);
+        assert!(out[1..4].iter().all(|p| p["display"] == "cursor"));
+        for key in ["showFlash", "showSound", "showBarrage"] {
+            config[key] = json!(false);
+        }
+        assert_eq!(render(&r, None, &config).unwrap().len(), 1);
+        r["cfg"]["edgeStyle"] = json!("invalid");
+        assert!(validate(&json!([r])).is_err());
     }
     #[test]
     fn inactive_title_does_not_require_removed_fields() {

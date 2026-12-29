@@ -23,7 +23,6 @@ function editor(i = -1) {
         ['version', '1.2.0', false],
       ],
       body: '{project} {version} 构建完成',
-      count: 0,
     },
   );
   d.i = i;
@@ -38,7 +37,7 @@ function editor(i = -1) {
     (d.enabled !== false ? 'checked' : '') +
     ' onchange="d.enabled=this.checked"></label></div><input class="wide" id="name" placeholder="例如：构建完成" value="' +
     esc(d.name) +
-    '" oninput="preview()"><div class="row"><h3 style="flex:1">输入参数</h3><button onclick="add()">＋ 添加字段</button></div><div class="fieldhead"><span>字段名</span><span>类型</span><span>示例值</span><span>默认值</span><span></span></div><div id="fields"></div><h3>通知效果　<small>可多选，同时触发</small></h3><div class="row" id="fx"></div><div id="config"></div><h3>通知内容　<small>标题和弹幕也可使用 {字段名}</small></h3><input class="wide" id="body" value="' +
+    '" oninput="preview()"><div id="params"><div class="row"><h3 style="flex:1">输入参数</h3><button onclick="add()">＋ 添加字段</button></div><div class="fieldhead"><span>字段名</span><span>类型</span><span>示例值</span><span>默认值</span><span></span></div><div id="fields"></div></div><h3>通知效果　<small>可多选，同时触发</small></h3><div class="row" id="fx"></div><div id="config"></div><h3>通知内容　<small>标题和弹幕也可使用 {字段名}</small></h3><input class="wide" id="body" value="' +
     esc(d.body) +
     '" oninput="preview()"><p id="chips"></p><div class="preview" id="preview"></div><button style="margin-top:10px" onclick="playSample()">预览全部效果</button> <button onclick="stopEffects()">停止</button><footer><button onclick="list()">取消</button><button class="primary" onclick="save()">' +
     (i < 0 ? '创建触发器' : '保存修改') +
@@ -196,10 +195,19 @@ let saved = {},
   runtime = {};
 function restore(c) {
   saved = c;
+  Object.assign(defaults, {
+    edgeStyle: c.defaultEdgeStyle ?? 'sweep',
+    edgeOpacity: Math.round((c.defaultFlashEdgeOpacity ?? 0.92) * 100),
+    inkOpacity: Math.round((c.barrageOpacity ?? 1) * 100),
+  });
   Object.assign(pref, {
     httpOn: c.httpOn,
     paused: !c.showNotifications,
     muted: !c.showSound,
+    showFlash: c.showFlash,
+    showBarrage: c.showBarrage,
+    display: c.display,
+    previewSeconds: c.previewSeconds,
     login: c.autoLaunchOnLogin,
     host: c.bind,
     allow: c.allow,
@@ -232,10 +240,11 @@ function reloadWorkspace(index) {
   go(index);
 }
 function persist() {
-  const hooks = items.map(({ logs, i, count, ...hook }) => hook);
+  const hooks = items.map(({ logs, i, ...hook }) => hook);
   try {
     call('save', 'hooks', hooks);
     saved.hooks = structuredClone(hooks);
+    runtime.hotkeyErrors = [];
     return true;
   } catch (e) {
     items.splice(0, items.length, ...structuredClone(saved.hooks));
@@ -261,6 +270,10 @@ function storePref() {
       httpOn: pref.httpOn,
       showNotifications: !pref.paused,
       showSound: !pref.muted,
+      showFlash: pref.showFlash,
+      showBarrage: pref.showBarrage,
+      display: pref.display,
+      previewSeconds: pref.previewSeconds,
       appearance: ['system', 'light', 'dark'][themeModes.indexOf(pref.theme)],
     };
     for (const [key, v] of Object.entries(values)) if (v !== (saved[key] ?? 'system')) call('save', key, v);
@@ -285,7 +298,7 @@ function readLogs() {
   allLogs = call('logs', false).map((r, index) => {
     const a = byId.get(r.hook);
     const l = {
-      source: { MQTT: 'MQTT', UDP: '局域网组播' }[r.method] || 'HTTP',
+      source: { MQTT: 'MQTT', UDP: '局域网组播', HOTKEY: '快捷键' }[r.method] || 'HTTP',
       code: r.code,
       name: a?.name || r.path,
       time: r.time,
@@ -324,10 +337,10 @@ function stopEffects() {
 }
 async function fire() {
   const output = $('result'),
-    submit = $('panel').querySelector('.primary');
+    submit = $('simulate').querySelector('.primary');
   submit.disabled = true;
   try {
-    const raw = $('input').value;
+    const raw = $('input')?.value ?? '{}';
     call('test', d.id, raw, $('origin')?.value.trim() || '127.0.0.1');
     output.textContent = '正在测试…';
     let result;
@@ -356,42 +369,8 @@ function updateLogs() {
     if ($('rows')) rows();
   }
 }
-function seed(name, fx, fields, body, id) {
-  return { name, fx, fields, body, id, logs: [], enabled: true };
-}
-const examples = [
-  seed(
-    '构建完成',
-    0,
-    [
-      ['project', 'SNotice', true],
-      ['version', '1.2.0', false],
-    ],
-    '{project} {version} 构建完成',
-    'build',
-  ),
-  seed(
-    '服务器告警',
-    [0, 1],
-    [
-      ['host', 'web-01', true],
-      ['cpu', '95', true],
-    ],
-    '{host} CPU 占用 {cpu}%',
-    'alert',
-  ),
-  seed(
-    '直播间新消息',
-    3,
-    [
-      ['user', '小林', true],
-      ['text', '晚上好！', true],
-    ],
-    '{user}：{text}',
-    'live',
-  ),
-];
 function status(a) {
+  if (hotkeyFailed(a)) return '<span class="danger">快捷键注册失败</span>';
   if (blocked(a) && a.enabled) return '<span class="muted">服务已停用</span>';
   return a.enabled && !pref.paused
     ? '<span class="green">● 等待触发</span>'
@@ -433,11 +412,9 @@ function rows() {
           '</button><p><b class="tag">' +
           sourceName(a) +
           '</b>' +
-          (blocked(a) ? '服务已停用 · ' : '') +
+          (hotkeyFailed(a) ? '快捷键注册失败 · ' : blocked(a) ? '服务已停用 · ' : '') +
           labels(a) +
-          ' · ' +
-          a.fields.length +
-          ' 个字段 · ' +
+          (a.type === 3 ? ' · ' : ' · ' + a.fields.length + ' 个字段 · ') +
           (a.logs.length ? '最近请求 ' + a.logs[0].time : '暂无调用') +
           '</p></div><label class="switchrow" title="' +
           (a.enabled ? '停用' : '启用') +
@@ -506,22 +483,24 @@ function save() {
   if (!persist()) return;
   detail(d.i);
   if (blocked(d)) return note('已保存，关联服务尚未启用');
-  note(fresh ? (d.enabled && !pref.paused ? '已创建 · 等待外部触发' : '已创建 · 已暂停') : '修改已保存');
+  note(fresh ? (d.enabled && !pref.paused ? '已创建 · 等待触发' : '已创建 · 已暂停') : '修改已保存');
 }
 function payload() {
   return JSON.stringify(examplesForRequest(), null, 2);
 }
-function baseDetail(i, tab = 0) {
+function detail(i) {
+  readLogs();
+  start(0);
   d = items[i];
   d.i = i;
   app.innerHTML =
     '<button class="back" onclick="list()">‹ 我的触发器</button><div class="row"><h2>' +
     esc(d.name) +
-    '</h2>' +
+    '</h2><b class="tag">' +
+    sourceName(d) +
+    '</b>' +
     status(d) +
-    '<button onclick="toggle(' +
-    tab +
-    ')">' +
+    '<button onclick="toggle()">' +
     (d.enabled ? '暂停' : '启用') +
     '</button><button onclick="edit(' +
     i +
@@ -529,19 +508,20 @@ function baseDetail(i, tab = 0) {
     labels(d) +
     '　·　' +
     esc(d.body || '无文本') +
-    '</p><div id="panel"></div>';
-  let panel = $('panel');
-  if (tab === 2) {
-    panel.innerHTML = records(d.logs);
-    return;
-  }
-  if (tab === 1) {
-    panel.innerHTML =
-      '<div class="row"><h3 class="grow">请求体 · JSON</h3><button onclick="bad()">错误示例</button><button onclick="resetBody()">恢复示例</button></div><textarea spellcheck="false" id="input"></textarea><div class="row"><button class="primary" onclick="fire()">发送模拟请求</button><small>通过本机通知通道测试</small></div><div id="result"></div>';
+    '</p><div id="panel">' +
+    (d.type === 3 ? '' : networkDetail()) +
+    '<details id="simulate" open><summary>模拟触发</summary>' +
+    simulation() +
+    '</details><details><summary>调用记录</summary><div id="recent">' +
+    records(d.logs) +
+    '</div></details><footer><button class="danger" onclick="removeItem()">删除</button><button onclick="duplicate()">复制为新触发器</button></footer></div>';
+  if (d.type !== 3) {
     $('input').value = payload();
-    return;
+    configureAddress();
   }
-  panel.innerHTML =
+}
+function networkDetail() {
+  return (
     '<div class="row"><h3 class="grow">调用地址</h3><button onclick="copyText(0)">复制地址</button></div><pre><b class="green">POST</b>  <span id="url">/api/hooks/' +
     d.id +
     '</span></pre><h3>请求字段 · application/json</h3>' +
@@ -562,7 +542,8 @@ function baseDetail(i, tab = 0) {
       .join('') || '<p>无入参，发送空对象即可。</p>') +
     '<div class="row"><h3 class="grow">请求示例</h3><button onclick="copyText(1)">复制 cURL</button></div><pre id="json">' +
     esc(payload()) +
-    '</pre><footer><button class="danger" onclick="removeItem()">删除</button><button onclick="duplicate()">复制为新触发器</button><button class="primary" onclick="detail(d.i,1)">模拟外部触发 ›</button></footer>';
+    '</pre>'
+  );
 }
 function duplicate() {
   edit(d.i);
@@ -572,10 +553,10 @@ function duplicate() {
   app.querySelector('footer .primary').textContent = '创建触发器';
   preview();
 }
-function toggle(tab) {
+function toggle() {
   d.enabled = !d.enabled;
   if (!persist()) return;
-  detail(d.i, tab);
+  detail(d.i);
 }
 function removeItem() {
   if (confirm('删除「' + d.name + '」？')) {
@@ -660,7 +641,22 @@ function setup(n) {
   }
   const options = [
     template('title', '通知标题', '默认使用触发器名称') + range('seconds', '停留时间', 1, 10, ' 秒'),
-    color('edge', '边缘颜色') +
+    selectRow(
+      '边缘样式',
+      cfg.edgeStyle,
+      {
+        sweep: '流光',
+        pulse: '呼吸',
+        dual: '双流光',
+        dash: '虚线',
+        corner: '四角',
+        rainbow: '彩虹',
+      },
+      'd.cfg.edgeStyle=this.value',
+      'setting',
+    ) +
+      color('edge', '边缘颜色') +
+      range('edgeOpacity', '不透明度', 10, 100, '%') +
       range('width', '线条宽度', 2, 28, ' px') +
       range('edgeTime', '持续时间', 1, 8, ' 秒'),
     color('fill', '闪光颜色') +
@@ -668,6 +664,7 @@ function setup(n) {
       range('fillTime', '持续时间', 1, 6, ' 秒'),
     template('line', '弹幕内容', '默认使用下方通知内容') +
       color('ink', '文字颜色') +
+      range('inkOpacity', '不透明度', 10, 100, '%') +
       range('size', '字号', 16, 60, ' px') +
       range('speed', '穿屏时间', 3, 15, ' 秒') +
       range('lane', '距顶部', 10, 85, '%'),
@@ -719,6 +716,7 @@ function sample() {
   );
 }
 const internal = (a) => a.type === 2 && a.builtin === true;
+const hotkeyFailed = (a) => a.type === 3 && a.enabled && runtime.hotkeyErrors?.includes(a.shortcut);
 const blocked = (a) =>
   !a.type
     ? pref.httpOn === false
@@ -726,19 +724,18 @@ const blocked = (a) =>
       ? groupFor(a)?.enabled === false
       : internal(a)
         ? !broker.on
-        : remoteFor(a)?.enabled === false;
+        : a.type === 2 && remoteFor(a)?.enabled === false;
 const addressFor = (a) =>
   a.type === 1
     ? groupFor(a)?.address || '未配置'
     : internal(a)
       ? localAddress()
-      : a.type === 2
-        ? remoteFor(a)?.address || '未配置'
-        : a.address;
+      : remoteFor(a)?.address || '未配置';
 function localAddress() {
   return 'mqtt://127.0.0.1:' + broker.port;
 }
 function sourceName(a) {
+  if (a.type === 3) return '快捷键 · ' + esc(a.shortcut);
   return a.type === 1
     ? '组播 · ' + esc(groupFor(a)?.name || '未配置')
     : a.type !== 2
@@ -1017,10 +1014,6 @@ function theme() {
     pref.theme === '深色' || (pref.theme === '自动' && matchMedia('(prefers-color-scheme: dark)').matches),
   );
 }
-const routes = ['/api/hooks/', '239.255.86.42:8643', 'mqtt://broker.local:1883'];
-function sourceData(type, id) {
-  return { type, address: routes[type], rule: ['', '192.168.1.0/24', 'snotice/' + id][type] };
-}
 let page = 0;
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
 function cycleTheme() {
@@ -1062,13 +1055,11 @@ function nav() {
     '</button>';
 }
 function go(i) {
-  $('tray').hidden = true;
   [list, historyView, general, null, services][i]();
 }
 function start(i) {
   page = i;
   nav();
-  $('tray').hidden = true;
   app.scrollTop = 0;
   window.scrollTo(0, 0);
 }
@@ -1080,7 +1071,6 @@ function pauseAll() {
 function mute() {
   pref.muted = !pref.muted;
   if (!storePref()) return;
-  $('tray').hidden = true;
   note(pref.muted ? '已静音' : '声音已恢复');
   if (page === 2) general();
 }
@@ -1117,6 +1107,7 @@ function pick() {
             '外部应用通过专属地址发送 POST 请求',
             '接收局域网设备发到指定组播地址的 UDP 消息',
             '使用内置或外部 MQTT 服务器，订阅消息主题',
+            '在任意应用中按下全局快捷键，触发本机通知',
           ][i] +
           '</p></div>›</button>',
       )
@@ -1127,22 +1118,70 @@ function inputRow(label, id, v) {
     '<label class="template">' + label + '<input class="wide" id="' + id + '" value="' + esc(v) + '"></label>'
   );
 }
+function shortcutEditor() {
+  $('params').hidden = true;
+  $('body').previousElementSibling.querySelector('small').hidden = true;
+  const modifiers = ['⌃', '⌥', '⇧', '⌘'];
+  const keys = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'];
+  $('name').insertAdjacentHTML(
+    'afterend',
+    '<h3>全局快捷键</h3><div class="row" id="shortcut">' +
+      ['Control', 'Option', 'Shift', 'Command']
+        .map(
+          (label, i) =>
+            '<label><input type="checkbox" value="' +
+            modifiers[i] +
+            '" ' +
+            (d.shortcut.includes(modifiers[i]) ? 'checked' : '') +
+            '>' +
+            modifiers[i] +
+            ' ' +
+            label +
+            '</label>',
+        )
+        .join('') +
+      '<select aria-label="主键">' +
+      keys.map((k) => '<option>' + k + '</option>').join('') +
+      '</select><strong id="combo"></strong></div>',
+  );
+  const row = $('shortcut'),
+    key = row.querySelector('select');
+  key.value = d.shortcut.slice(-1);
+  row.onchange = () => {
+    d.shortcut = [...row.querySelectorAll('input:checked')].map((el) => el.value).join('') + key.value;
+    $('combo').textContent = d.shortcut;
+  };
+  row.onchange();
+}
 function edit(i = -1, t = 0, builtin = true, remoteIndex = -1) {
   start(0);
   editor(i);
   if (i < 0) {
-    Object.assign(d, sourceData(t, 'events'));
-    d.cfg = { ...defaults };
-    if (t) {
-      let a = examples[t === 1 ? 2 : 1];
-      d.fields = structuredClone(a.fields);
-      $('body').value = a.body;
-      draw();
+    d.type = t;
+    if (t === 3) {
+      d.shortcut = '⌥⌘N';
+      d.fields = [];
+      $('body').value = '休息一下';
+    } else if (t === 1) {
+      d.fields = [
+        ['user', '小林', true],
+        ['text', '晚上好！', true],
+      ];
+      $('body').value = '{user}：{text}';
+    } else if (t === 2) {
+      d.rule = 'snotice/events';
+      d.fields = [
+        ['host', 'web-01', true],
+        ['cpu', '95', true],
+      ];
+      $('body').value = '{host} CPU 占用 {cpu}%';
     }
-    setup(d.fx[0]);
+    draw();
   }
   app.querySelector('h2').textContent = (i < 0 ? '新建' : '编辑') + ' ' + sources[d.type] + ' 触发器';
-  if (d.type === 2) {
+  if (d.type === 3) {
+    shortcutEditor();
+  } else if (d.type === 2) {
     if (i < 0) {
       d.builtin = builtin;
       d.remoteId = remotes[remoteIndex]?.id;
@@ -1172,19 +1211,20 @@ function validRules(rules) {
   });
 }
 function checkSource() {
+  delete d.address;
+  if (d.type !== 2) delete d.rule;
   if (!d.type) return true;
+  if (d.type === 3) {
+    if (!/[⌃⌥⌘]/.test(d.shortcut)) return note('请至少选择 Control、Option 或 Command');
+    return true;
+  }
   if (d.type === 1) {
     if (!groupFor(d)) return note('请选择或添加组播地址');
-    delete d.address;
-    delete d.rule;
     return true;
   }
   d.rule = $('rule').value.trim();
-  if (d.type === 2) {
-    delete d.address;
-    if (internal(d)) delete d.remoteId;
-    else if (!remoteFor(d)) return note('请选择或添加外部 MQTT 服务器');
-  }
+  if (internal(d)) delete d.remoteId;
+  else if (!remoteFor(d)) return note('请选择或添加外部 MQTT 服务器');
   if (
     !d.rule ||
     d.rule.split('/').some((s, i, a) => /[+#]/.test(s) && s !== '+' && !(s === '#' && i === a.length - 1))
@@ -1192,47 +1232,28 @@ function checkSource() {
     return note('请检查订阅主题');
   return true;
 }
-function detail(i) {
-  readLogs();
-  renderDetail(i, 1);
-  let test = $('panel').innerHTML;
-  renderDetail(i, 0);
-  let footer = app.querySelector('footer');
-  footer.querySelector('.primary').remove();
-  footer.insertAdjacentHTML(
-    'beforebegin',
-    '<details id="simulate" open><summary>模拟触发</summary>' +
-      test +
-      '</details><details><summary>调用记录</summary><div id="recent">' +
-      records(d.logs) +
-      '</div></details>',
-  );
-  $('input').value = payload();
-  footer.style.position = 'static';
-}
-function renderDetail(i, tab) {
-  start(0);
-  baseDetail(i, tab);
-  let panel = $('panel');
-  app.querySelector('h2').insertAdjacentHTML('afterend', '<b class="tag">' + sourceName(d) + '</b>');
-  if (tab === 2) return;
-  const udp = d.type === 1;
-  if (tab === 1) {
-    if (d.type)
-      panel.insertAdjacentHTML(
-        'afterbegin',
-        inputRow(
-          udp ? '发送方 IPv4 地址' : '发布主题',
-          'origin',
-          udp
-            ? (groupFor(d)?.rule || '').split(/[,/]/)[0]
-            : d.rule.replaceAll('+', 'device').replace('#', 'event'),
-        ),
-      );
-    panel.querySelector('h3').textContent = ['POST 请求体', 'UDP 数据报', 'MQTT 消息体'][d.type] + ' · JSON';
-    panel.querySelector('.primary').textContent = ['模拟 POST', '模拟接收组播', '模拟发布消息'][d.type];
-    return;
+function simulation() {
+  if (d.type === 3) {
+    return '<button class="primary" onclick="fire()">模拟按下快捷键</button><div id="result"></div>';
   }
+  const origin =
+    d.type === 1
+      ? inputRow('发送方 IPv4 地址', 'origin', (groupFor(d)?.rule || '').split(/[,/]/)[0])
+      : d.type === 2
+        ? inputRow('发布主题', 'origin', d.rule.replaceAll('+', 'device').replace('#', 'event'))
+        : '';
+  return (
+    origin +
+    '<div class="row"><h3 class="grow">' +
+    ['POST 请求体', 'UDP 数据报', 'MQTT 消息体'][d.type] +
+    ' · JSON</h3><button onclick="bad()">错误示例</button><button onclick="resetBody()">恢复示例</button></div><textarea spellcheck="false" id="input"></textarea><div class="row"><button class="primary" onclick="fire()">' +
+    ['模拟 POST', '模拟接收组播', '模拟发布消息'][d.type] +
+    '</button><small>通过本机通知通道测试</small></div><div id="result"></div>'
+  );
+}
+function configureAddress() {
+  const panel = $('panel');
+  const udp = d.type === 1;
   if (!d.type) {
     const host = pref.host.replace(/^0\.0\.0\.0:/, '127.0.0.1:').replace(/^\[::\]:/, '[::1]:');
     $('url').textContent = 'http://' + host + '/api/hooks/' + d.id;
@@ -1331,15 +1352,54 @@ function switchRow(label, checked, action) {
     '"></label>'
   );
 }
+function selectRow(label, value, choices, action, style = 'switchrow') {
+  return (
+    '<label class="' +
+    style +
+    '">' +
+    label +
+    '<select onchange="' +
+    action +
+    '">' +
+    Object.entries(choices)
+      .map(
+        ([key, text]) =>
+          '<option value="' +
+          key +
+          '"' +
+          (String(value) === key ? ' selected' : '') +
+          '>' +
+          text +
+          '</option>',
+      )
+      .join('') +
+    '</select></label>'
+  );
+}
 function general() {
   start(2);
   app.innerHTML =
     '<h2>通用设置</h2><h3>应用</h3><div class="prefs-group">' +
     switchRow('登录时启动', pref.login, 'pref.login=this.checked;storePref()') +
-    '</div><h3>接收与提醒</h3><div class="prefs-group">' +
     switchRow('暂停接收所有触发', pref.paused, 'pref.paused=this.checked;storePref()') +
-    switchRow('静音', pref.muted, 'mute()') +
-    '</div><h3>高级</h3><button onclick="call(\x27advanced\x27)">通知通道及旧版接口</button>';
+    '</div><h3>通知通道</h3><div class="prefs-group">' +
+    switchRow('闪屏', pref.showFlash, 'pref.showFlash=this.checked;storePref()') +
+    switchRow('弹幕', pref.showBarrage, 'pref.showBarrage=this.checked;storePref()') +
+    switchRow('声音', !pref.muted, 'mute()') +
+    '</div><h3>屏幕与预览</h3><div class="prefs-group">' +
+    selectRow(
+      '闪屏与弹幕显示位置',
+      pref.display,
+      { primary: '主屏幕', cursor: '鼠标所在屏幕', all: '所有屏幕' },
+      'pref.display=this.value;storePref()',
+    ) +
+    selectRow(
+      '菜单栏预览时长',
+      pref.previewSeconds,
+      { 2: '2 秒', 4: '4 秒', 8: '8 秒' },
+      'pref.previewSeconds=+this.value;storePref()',
+    ) +
+    '</div>';
 }
 function setService(input) {
   const id = input.closest('.svc').querySelector('details').id.slice(4);

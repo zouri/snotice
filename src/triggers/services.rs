@@ -37,8 +37,7 @@ pub fn validate(services: &Value) -> Result<(), String> {
     }
     let mut ids = HashSet::from([
         "builtin",
-        "mqtt",
-        "multicast",
+        "hotkeyErrors",
         "http",
         "clients",
         "broker",
@@ -64,10 +63,7 @@ pub fn validate(services: &Value) -> Result<(), String> {
                 return Err("服务编号、名称、地址或开关无效或重复".into());
             }
             if key == "groups" {
-                super::validate(
-                    "multicast",
-                    &json!({"address":addr,"filter":v["rule"],"enabled":v["enabled"]}),
-                )?;
+                super::validate_group(addr, v["rule"].as_str().ok_or("缺少来源白名单")?)?;
             } else {
                 super::broker(addr)?;
             }
@@ -107,15 +103,18 @@ fn validate_links(services: &Value, rules: &Value) -> Result<(), String> {
 
 #[derive(Default)]
 struct Manager {
+    hotkeys: HashSet<i32>,
+    hotkey_errors: Vec<String>,
     local: Option<Local>,
     inputs: HashMap<String, (Value, Worker)>,
     errors: HashMap<String, String>,
 }
 static MANAGER: LazyLock<Mutex<Manager>> = LazyLock::new(Default::default);
 
-pub(super) fn status() -> Value {
+pub fn status() -> Value {
     let manager = MANAGER.lock().unwrap();
     let mut out = json!(manager.errors);
+    out["hotkeyErrors"] = json!(manager.hotkey_errors);
     for (key, (_, worker)) in &manager.inputs {
         out[key] = json!(*worker.state.lock().unwrap());
     }
@@ -144,7 +143,7 @@ fn prepare(entry: &Value, topics: &[String], group: bool) -> Result<Input, Strin
     }
 }
 
-pub(super) fn start(config: &Value) {
+pub fn start(config: &Value) {
     if let Err(e) = reconcile(&config["services"], &config["hooks"], None) {
         eprintln!("services: {e}")
     }
@@ -180,9 +179,11 @@ fn reconcile(services: &Value, rules: &Value, save: Option<(&str, Value)>) -> Re
             }
             wanted.insert(id);
             let signature = json!([entry["address"], entry["rule"], topics]);
-            if manager.inputs.get(id).is_some_and(|(old, w)| {
-                *old == signature && w.task.as_ref().is_some_and(|t| !t.is_finished())
-            }) {
+            if manager
+                .inputs
+                .get(id)
+                .is_some_and(|(old, w)| *old == signature && !w.task.is_finished())
+            {
                 continue;
             }
             match prepare(entry, &topics, group) {
@@ -221,7 +222,9 @@ fn reconcile(services: &Value, rules: &Value, save: Option<(&str, Value)>) -> Re
     } else {
         None
     };
-    if let Some((key, v)) = save {
+    if save.is_none() || matches!(save, Some(("hooks", _))) {
+        manager.hotkey_errors = crate::hotkeys::apply(&mut manager.hotkeys, rules, save.is_some())?;
+    } else if let Some((key, v)) = save {
         prefs::set(key, v)?
     }
     if !keep {
@@ -232,34 +235,19 @@ fn reconcile(services: &Value, rules: &Value, save: Option<(&str, Value)>) -> Re
         if wanted.contains(id.as_str()) {
             true
         } else {
-            if let Some(task) = worker.task.take() {
-                task.abort()
-            }
+            worker.task.abort();
             false
         }
     });
     for (id, signature, input) in prepared {
         let state = Arc::new(Mutex::new("启动中".into()));
-        if let Some((
-            _,
-            Worker {
-                task: Some(task), ..
-            },
-        )) = manager.inputs.remove(&id)
-        {
-            task.abort()
+        if let Some((_, worker)) = manager.inputs.remove(&id) {
+            worker.task.abort();
         }
-        let task = runtime()?.spawn(run(input, state.clone(), Some(id.clone())));
-        manager.inputs.insert(
-            id,
-            (
-                signature,
-                Worker {
-                    task: Some(task),
-                    state,
-                },
-            ),
-        );
+        let task = runtime()?.spawn(run(input, state.clone(), id.clone()));
+        manager
+            .inputs
+            .insert(id, (signature, Worker { task, state }));
     }
     Ok(())
 }

@@ -71,5 +71,6 @@ fn main() {
     );
     println!("cargo:rustc-link-arg={obj}");
     println!("cargo:rustc-link-lib=framework=AppKit");
+    println!("cargo:rustc-link-lib=framework=Carbon");
     println!("cargo:rerun-if-changed=src/tray.m");
 }

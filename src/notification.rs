@@ -25,11 +25,7 @@ fn string(v: &Value) -> String {
 pub fn normalize(input: &Value, config: &Value) -> Result<Value, Vec<String>> {
     let mut errors = Vec::<String>::new();
     let title = string(&input["title"]);
-    let message = string(if input["message"].is_null() {
-        &input["body"]
-    } else {
-        &input["message"]
-    });
+    let message = string(&input["message"]);
     let field = |name: &str| string(&input[name]).trim().to_ascii_lowercase();
     let category = field("category");
     let edge = category == "flash_edge";

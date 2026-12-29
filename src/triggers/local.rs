@@ -38,7 +38,7 @@ impl BrokerEventHandler for Events {
     fn on_client_publish<'a>(&'a self, event: ClientPublishEvent) -> Callback<'a, PublishAction> {
         if !event.retain {
             self.gate.lock().unwrap().accept(
-                Some("builtin"),
+                "builtin",
                 "MQTT",
                 event.client_id.to_string(),
                 event.topic.to_string(),

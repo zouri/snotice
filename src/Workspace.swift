@@ -19,7 +19,6 @@ private final class Workspace: NSObject, WKUIDelegate, WKNavigationDelegate {
       return
     }
     if let view {
-      view.isHidden = false
       view.evaluateJavaScript("reloadWorkspace(\(index))")
       view.window?.makeFirstResponder(view)
       return
@@ -37,7 +36,7 @@ private final class Workspace: NSObject, WKUIDelegate, WKNavigationDelegate {
   }
 
   func refresh() {
-    guard let view, !view.isHidden else { return }
+    guard let view else { return }
     view.evaluateJavaScript("window.refreshStatus?.()")
   }
 
@@ -58,10 +57,6 @@ private final class Workspace: NSObject, WKUIDelegate, WKNavigationDelegate {
         NSPasteboard.general.setString(value, forType: .string)
         completionHandler("{}")
         return
-      }
-      if op == "advanced" {
-        webView.isHidden = true
-        webView.window?.makeFirstResponder(webView.superview)
       }
     }
     guard let response = text.withCString({ request($0) }) else { completionHandler(nil); return }

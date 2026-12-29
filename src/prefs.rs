@@ -13,8 +13,8 @@ struct Store {
     saved: Value,
     live: Value,
 }
-pub const SOUNDS: [&str; 4] = ["Default", "Glass", "Ping", "Pop"];
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+const SOUNDS: [&str; 4] = ["Default", "Glass", "Ping", "Pop"];
+#[derive(Clone, serde::Serialize)]
 pub struct RequestLog {
     #[serde(default)]
     pub hook: Option<String>,
@@ -40,7 +40,6 @@ fn valid(key: &str, v: &Value) -> bool {
     match key {
         "hooks" => crate::hooks::validate(v).is_ok(),
         "services" => crate::triggers::validate_services(v).is_ok(),
-        "mqtt" | "multicast" => crate::triggers::validate(key, v).is_ok(),
         "showNotifications" | "httpOn" => v.is_boolean(),
         "defaultFlashColor" | "defaultBarrageColor" => v.as_str().is_some_and(|s| {
             s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
@@ -69,9 +68,6 @@ fn read(path: &Path) -> Result<Value, String> {
     let mut saved = json!({"bind":"127.0.0.1:8642","allow":"127.0.0.1,::1","hooks":[]});
     saved["httpOn"] = json!(true);
     saved["services"] = crate::triggers::service_defaults();
-    for key in ["multicast", "mqtt"] {
-        saved[key] = crate::triggers::defaults(key);
-    }
     let data = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(saved),
@@ -79,6 +75,10 @@ fn read(path: &Path) -> Result<Value, String> {
     };
     let raw: Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
     for (k, v) in raw.as_object().ok_or("Expected settings object")? {
+        // Ignore retired standalone listeners; the next save drops their settings.
+        if matches!(k.as_str(), "multicast" | "mqtt") {
+            continue;
+        }
         if !valid(k, v) {
             return Err(format!("Invalid config field: {k}"));
         }
@@ -159,9 +159,6 @@ pub fn set(key: &str, v: Value) -> Result<(), String> {
     if key == "hooks" {
         crate::hooks::validate(&v)?;
     }
-    if matches!(key, "multicast" | "mqtt") {
-        crate::triggers::validate(key, &v)?;
-    }
     if !valid(key, &v) {
         return Err("无效设置".into());
     }
@@ -186,6 +183,11 @@ fn roundtrip() {
     v["appearance"] = json!("dark");
     assert!(!valid("appearance", &json!("unknown")));
     write(&p, &v).unwrap();
+    assert_eq!(read(&p).unwrap(), v);
+    let mut legacy = v.clone();
+    legacy["mqtt"] = json!({"enabled":true});
+    legacy["multicast"] = json!({"enabled":true});
+    write(&p, &legacy).unwrap();
     assert_eq!(read(&p).unwrap(), v);
     v["allow"] = json!("");
     write(&p, &v).unwrap();

@@ -21,10 +21,9 @@ open dist/SNotice.app
 
 ```sh
 curl http://127.0.0.1:8642/api/status
-curl http://127.0.0.1:8642/api/notify -H 'Content-Type: application/json' \
-  -d '{"title":"构建完成","message":"可供下载"}'
-curl http://127.0.0.1:8642/api/notify -H 'Content-Type: application/json' \
-  -d '{"title":"完成","category":"flash_edge","edgeStyle":"dual","display":"all"}'
+# 将 ID 换成已创建的 HTTP 触发器编号，字段需与触发器定义一致
+curl http://127.0.0.1:8642/api/hooks/ID -H 'Content-Type: application/json' \
+  -d '{"project":"SNotice","version":"1.2.0"}'
 ```
 
 覆盖层类别为 `flash_full`、`flash_edge`、`barrage`。边缘效果可选 sweep、pulse、dual、dash、corner、rainbow。显示位置可选 primary、cursor、all。同类动画相互替换，不同类别可同时显示。
@@ -33,29 +32,28 @@ curl http://127.0.0.1:8642/api/notify -H 'Content-Type: application/json' \
 
 ## 自定义触发器
 
-从菜单栏打开「我的触发器」，点加号选择 HTTP、局域网组播或 MQTT。定义文本、数字或布尔字段、示例值和可选默认值，用 `{字段名}` 组合通知内容。系统通知、边缘闪光、全屏闪光、弹幕、提示音可多选。保存后在详情页复制地址和示例，或用本机测试检查规则。测试会实际投递通知，但不会向设备发送网络消息。
+从菜单栏打开「我的触发器」，点加号选择 HTTP、局域网组播、MQTT 或快捷键。系统通知、边缘闪光、全屏闪光、弹幕、提示音可多选。详情页的本机测试会实际投递通知，但不会向设备发送网络消息。
 
-- HTTP 使用 `POST /api/hooks/{id}`。请求体是 JSON 对象，拒绝未知字段、类型不符和缺失必填值。暂停时返回 409。服务设置中的 HTTP 开关同时控制旧版接口和 MCP 监听。
+快捷键使用一个字母或数字，搭配 Control、Option、Command 中的至少一个，可加 Shift。例如 `⌥⌘N`。通知内容固定，不需要输入参数。关闭设置窗口后仍可在其他应用中触发，停用或删除该触发器会释放组合键。
+
+网络触发器可定义文本、数字或布尔字段、示例值和可选默认值，用 `{字段名}` 组合通知内容。保存后在详情页复制地址和示例。
+
+- HTTP 使用 `POST /api/hooks/{id}`。请求体是 JSON 对象，拒绝未知字段、类型不符和缺失必填值。暂停时返回 409。服务设置中的 HTTP 开关同时控制HTTP 触发器、状态查询和 MCP 监听。
 - 「服务设置」可添加多个组播地址、多个外部 MQTT 服务器。同一服务的触发器共享连接；先解绑触发器再删除服务。每个数据报或发布消息对应一个 JSON 对象。每个输入每秒最多接收 8 条，超出丢弃。
 - 内置 MQTT 默认关闭，仅本机监听。修改同端口的认证或监听范围前先关闭服务。局域网模式要求用户名和密码，传输未加密，仅在可信网络使用。内置服务密码保存在权限为 0600 的配置文件中，不要分享该文件。
 - 请求日志记录来源、路径或主题、状态和耗时，不保存消息正文。菜单栏可暂停接收或静音。
 
-## 旧版通知接口
+## 网络服务
 
-「通用设置」中的「通知通道及旧版接口」保留原生通道设置和旧配置。旧版组播和 MQTT 独立于自定义触发器，默认关闭。JSON 对象沿用 HTTP 通知字段；纯文本以组播地址或实际主题为标题。
-
-- 组播：系统默认 IPv4 接口，默认 `239.255.86.42:8643`。单独设置来源 IP/CIDR 白名单，默认允许私有 IPv4 网段。组播没有身份认证，只在可信局域网启用，建议缩小到具体设备 IP。
-- MQTT：使用 MQTT 3.1.1，默认 `mqtt://127.0.0.1:1883`、主题 `snotice/notify`，支持 `+`、`#`。订阅 QoS 1，跳过带 RETAIN 或 DUP 标记的消息，断开后每 5 秒重连。使用 `mqtts://主机:8883` 启用 TLS。
+- 组播使用系统默认 IPv4 接口，各地址有独立的来源 IP/CIDR 白名单。组播没有身份认证，只在可信局域网启用，建议缩小到具体设备 IP。
+- 外部 MQTT 支持主题通配符 `+`、`#`，订阅 QoS 1，跳过带 RETAIN 或 DUP 标记的消息，断开后每 5 秒重连。使用 `mqtts://主机:8883` 启用 TLS。
 - 需要账号时，在启动常驻进程前设置 `SNOTICE_MQTT_USER`、`SNOTICE_MQTT_PASSWORD` 和 `SNOTICE_MQTT_BROKER`。最后一项必须和面板中的完整地址相同，防止切换服务器后误发凭据。密码不写入配置；建议只在 TLS 下使用账号。
 
-示例（先开启对应通道）：
-
-```sh
-printf '%s' '{"title":"传感器","message":"温度过高"}' | nc -u -w 1 239.255.86.42 8643
-mosquitto_pub -h 127.0.0.1 -t snotice/notify -m '{"title":"门磁","message":"前门已打开","category":"barrage"}'
-```
-
 ## 配置
+
+在「通用设置」管理闪屏、弹幕、声音开关、显示位置和菜单栏预览时长，在各触发器内配置通知效果。网络监听统一在「服务设置」管理。
+
+升级时保留已有触发器和服务。原独立组播和 MQTT 配置不再生效，下次保存时移除。原 `POST /api/notify` 返回 404，请创建 HTTP 触发器并更新调用地址和请求字段。
 
 设置保存到 `~/Library/Application Support/net.zouri.snotice/config.json`。界面可调整通知通道、特效、显示位置和预览时间。日志只保留最近 1000 条请求摘要，不落盘。
 

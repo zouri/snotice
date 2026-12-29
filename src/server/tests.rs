@@ -16,6 +16,19 @@ fn hook_access_and_validation() {
         .build()
         .unwrap()
         .block_on(async {
+            for method in [Method::POST, Method::OPTIONS] {
+                let req = Request::builder()
+                    .method(method)
+                    .uri("/api/notify")
+                    .body(axum::body::Body::from("{}"))
+                    .unwrap();
+                assert_eq!(
+                    dispatch(s.clone(), "127.0.0.1:1234".parse().unwrap(), req)
+                        .await
+                        .status(),
+                    404
+                );
+            }
             for (id, ip, expected) in [
                 ("build", "127.0.0.1", 400),
                 ("other", "127.0.0.1", 404),
@@ -58,14 +71,10 @@ fn addresses_and_prefixes_fail_closed() {
 }
 
 #[test]
-fn payload_defaults_aliases_and_normalization() {
+fn payload_defaults_and_normalization() {
     let config = service().config;
     let n = |input| notification::normalize(&input, &config).unwrap();
-    assert_eq!(n(json!({"title":"T","body":"legacy"}))["message"], "legacy");
-    assert_eq!(
-        n(json!({"title":"T","body":"legacy","message":"new"}))["message"],
-        "new"
-    );
+    assert!(notification::normalize(&json!({"title":"T","body":"ignored"}), &config).is_err());
     let edge =
         n(json!({"category":" FLASH_EDGE ","title":"T","edgeWidth":"14.5","flashDuration":"321"}));
     assert_eq!(edge["flashDuration"], 321);

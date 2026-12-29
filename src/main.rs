@@ -1,4 +1,5 @@
 mod hooks;
+mod hotkeys;
 mod notification;
 mod server;
 mod triggers;
@@ -19,9 +20,8 @@ pub extern "C" fn command(tag: i32) {
 
 mod panel;
 mod prefs;
-mod settings;
 mod workspace;
-use settings::Settings;
+use workspace::Settings;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tray_state(tag: i32) -> i32 {
@@ -35,15 +35,6 @@ pub extern "C" fn tray_state(tag: i32) -> i32 {
 
 fn preview(tag: i32) {
     let config = prefs::current();
-    if tag >= 8 {
-        let sound = serde_json::json!({
-            "title":"", "message":"", "category":"", "showSound":true,
-            "soundName":prefs::SOUNDS[(tag-8) as usize], "soundVolume":config["soundVolume"]
-        })
-        .to_string();
-        unsafe { show_native(8, sound.as_ptr(), sound.len(), 0.) }
-        return;
-    }
     let category = if tag == 2 { "flash_edge" } else { "barrage" };
     let input = serde_json::json!({
         "title":"SNotice", "message":"SNotice   ·   构建完成", "category":category
@@ -115,17 +106,9 @@ fn main() {
                                 17 => 2,
                                 _ => 0,
                             });
-                            if tag == 6 {
-                                panel::refresh(false);
-                            }
                             cx.activate(true);
                             if settings.is_some_and(|s| {
-                                s.update(cx, |s, w, cx| {
-                                    s.navigate(tag == 6);
-                                    cx.notify();
-                                    w.activate_window()
-                                })
-                                .is_ok()
+                                s.update(cx, |_, w, _| w.activate_window()).is_ok()
                             }) {
                                 return;
                             }
@@ -143,42 +126,16 @@ fn main() {
                                         window_min_size: Some(size(px(800.), px(540.))),
                                         ..Default::default()
                                     },
-                                    |window, cx| {
-                                        cx.new(|cx| {
-                                            cx.observe_window_appearance(window, |_, _, cx| {
-                                                cx.notify()
-                                            })
-                                            .detach();
-                                            Settings::new(tag == 6)
-                                        })
-                                    },
+                                    |_, cx| cx.new(|_| Settings),
                                 )
                                 .unwrap(),
                             );
                         }
-                        2 | 3 | 8..=11 if child => {
-                            let _ = panel::ask(serde_json::json!(["preview", tag]));
-                        }
-                        2 | 3 | 8..=11 => preview(tag),
+                        2 | 3 if !child => preview(tag),
                         12 if !child => panel_process.refresh_status(),
-                        7 if child => {
-                            workspace::refresh();
-                            if let Some(s) = settings {
-                                let _ = s.update(cx, |s, _, cx| {
-                                    s.refresh_status();
-                                    cx.notify()
-                                });
-                            }
-                        }
-                        13 if child => {
-                            if let Some(s) = settings {
-                                let _ = s.update(cx, |s, _, cx| {
-                                    s.advanced();
-                                    cx.notify()
-                                });
-                            }
-                        }
+                        7 if child => workspace::refresh(),
                         4 => cx.quit(),
+                        256.. if !child => hotkeys::fire(tag),
                         _ => {}
                     })
                     .is_err()

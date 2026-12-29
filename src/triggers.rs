@@ -1,35 +1,20 @@
 //! Parent-owned inputs, independent of HTTP listener restarts.
 mod local;
 mod services;
-use crate::{prefs, server};
+use crate::server;
 use rumqttc::{
     AsyncClient, Event, Incoming, MqttOptions, QoS, SubscribeReasonCode, TlsConfiguration,
     Transport,
 };
-use serde_json::{Value, json};
-pub use services::{apply, defaults as service_defaults, validate as validate_services};
+pub use services::{
+    apply, defaults as service_defaults, start, status, validate as validate_services,
+};
 use std::{
     net::{Ipv4Addr, SocketAddrV4, UdpSocket},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::{runtime::Runtime, sync::Semaphore, task::JoinHandle};
-
-pub fn defaults(key: &str) -> Value {
-    if key == "mqtt" {
-        json!({"enabled":false,"address":"mqtt://127.0.0.1:1883","filter":"snotice/notify"})
-    } else {
-        json!({"enabled":false,"address":"239.255.86.42:8643","filter":"192.168.0.0/16,10.0.0.0/8,172.16.0.0/12"})
-    }
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Config {
-    enabled: bool,
-    address: String,
-    filter: String,
-}
 
 fn broker(address: &str) -> Result<(&str, u16, bool), String> {
     let (scheme, endpoint) = address
@@ -55,117 +40,31 @@ fn broker(address: &str) -> Result<(&str, u16, bool), String> {
     Ok((host, port, scheme == "mqtts"))
 }
 
-fn parse(key: &str, v: &Value) -> Result<Config, String> {
-    let c: Config = serde_json::from_value(v.clone()).map_err(|_| "触发配置不完整")?;
-    if c.filter.len() > 1024 || c.filter.chars().any(char::is_control) {
+fn validate_group(address: &str, filter: &str) -> Result<(), String> {
+    if filter.len() > 1024 || filter.chars().any(char::is_control) {
         return Err("过滤条件无效".into());
     }
-    match key {
-        "multicast" => {
-            let group = c
-                .address
-                .parse::<SocketAddrV4>()
-                .map_err(|_| "组播地址格式应为 IPv4:端口")?;
-            if !group.ip().is_multicast()
-                || group.port() == 0
-                || group.ip().octets()[..3] == [224, 0, 0]
-            {
-                return Err("请使用有效的 IPv4 组播地址和非零端口，避开 224.0.0.x".into());
-            }
-            if server::rules(&c.filter)?
-                .iter()
-                .any(|net| !net.addr().is_ipv4())
-            {
-                return Err("来源白名单仅支持 IPv4".into());
-            }
-        }
-        "mqtt" => {
-            broker(&c.address)?;
-            if !rumqttc::valid_filter(&c.filter) {
-                return Err("MQTT 订阅主题无效".into());
-            }
-        }
-        _ => return Err("未知触发类型".into()),
+    let group = address
+        .parse::<SocketAddrV4>()
+        .map_err(|_| "组播地址格式应为 IPv4:端口")?;
+    if !group.ip().is_multicast() || group.port() == 0 || group.ip().octets()[..3] == [224, 0, 0] {
+        return Err("请使用有效的 IPv4 组播地址和非零端口，避开 224.0.0.x".into());
     }
-    Ok(c)
-}
-pub fn validate(key: &str, v: &Value) -> Result<(), String> {
-    parse(key, v).map(drop)
-}
-
-type State = Arc<Mutex<String>>;
-struct Worker {
-    task: Option<JoinHandle<()>>,
-    state: State,
-}
-static WORKERS: Mutex<[Option<Worker>; 2]> = Mutex::new([None, None]);
-static RUNTIME: OnceLock<Runtime> = OnceLock::new();
-const KEYS: [&str; 2] = ["multicast", "mqtt"];
-
-pub fn status() -> Value {
-    let mut v = services::status();
-    let workers = WORKERS.lock().unwrap();
-    for (key, w) in KEYS.iter().zip(workers.iter()) {
-        v[*key] = json!(
-            w.as_ref()
-                .map(|w| w.state.lock().unwrap().clone())
-                .unwrap_or_else(|| "已关闭".into())
-        );
-    }
-    v
-}
-pub fn start(config: &Value) {
-    services::start(config);
-    for (i, key) in KEYS.iter().enumerate() {
-        if let Err(e) = configure(key, config[*key].clone(), false) {
-            WORKERS.lock().unwrap()[i] = Some(Worker {
-                state: Arc::new(Mutex::new(e)),
-                task: None,
-            });
-        }
-    }
-}
-
-pub fn configure(key: &str, value: Value, save: bool) -> Result<(), String> {
-    let cfg = parse(key, &value)?;
-    let mut workers = WORKERS.lock().unwrap();
-    let slot = &mut workers[usize::from(key == "mqtt")];
-    let state = Arc::new(Mutex::new("启动中".into()));
-    // Prepare fallible resources before committing preferences or stopping the old task.
-    let prepared = if !cfg.enabled {
-        None
-    } else {
-        runtime()?;
-        if key == "multicast" {
-            let addr = cfg.address.parse::<SocketAddrV4>().unwrap();
-            let socket = join(addr).map_err(|e| format!("加入组播失败：{e}"))?;
-            Some(Input::Udp(socket, addr, server::rules(&cfg.filter)?))
-        } else {
-            Some(Input::Mqtt(
-                Box::new(options(&cfg.address)?),
-                vec![cfg.filter],
-            ))
-        }
-    };
-    if save {
-        prefs::set(key, value)?;
-    }
-    if let Some(task) = slot.take().and_then(|w| w.task) {
-        task.abort();
-    }
-    if let Some(input) = prepared {
-        let task = RUNTIME
-            .get()
-            .unwrap()
-            .spawn(run(input, state.clone(), None));
-        *slot = Some(Worker {
-            task: Some(task),
-            state,
-        });
+    if server::rules(filter)?
+        .iter()
+        .any(|net| !net.addr().is_ipv4())
+    {
+        return Err("来源白名单仅支持 IPv4".into());
     }
     Ok(())
 }
 
+type State = Arc<Mutex<String>>;
+struct Worker {
+    task: JoinHandle<()>,
+    state: State,
+}
+static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 pub(crate) fn runtime() -> Result<&'static Runtime, String> {
     if RUNTIME.get().is_none() {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -228,7 +127,7 @@ fn set_status(state: &State, text: String) {
     *state.lock().unwrap() = text;
     crate::command(12);
 }
-async fn run(input: Input, state: State, source: Option<String>) {
+async fn run(input: Input, state: State, source: String) {
     let mut gate = Gate::new();
     match input {
         Input::Udp(socket, addr, allowed) => {
@@ -245,7 +144,7 @@ async fn run(input: Input, state: State, source: Option<String>) {
                 };
                 if allowed.iter().any(|net| net.contains(&peer.ip())) {
                     gate.accept(
-                        source.as_deref(),
+                        &source,
                         "UDP",
                         peer.to_string(),
                         addr.to_string(),
@@ -276,13 +175,7 @@ async fn run(input: Input, state: State, source: Option<String>) {
                             set_status(&state, "已订阅".into());
                         }
                         Ok(Event::Incoming(Incoming::Publish(p))) if !p.retain && !p.dup => {
-                            gate.accept(
-                                source.as_deref(),
-                                "MQTT",
-                                host.clone(),
-                                p.topic,
-                                &p.payload,
-                            );
+                            gate.accept(&source, "MQTT", host.clone(), p.topic, &p.payload);
                         }
                         Err(_) => break "未连接",
                         _ => {}
@@ -292,18 +185,6 @@ async fn run(input: Input, state: State, source: Option<String>) {
                 tokio::time::sleep(Duration::from_secs(5)).await;
             }
         }
-    }
-}
-
-fn decode(data: &[u8], source: &str) -> Option<Value> {
-    let text = std::str::from_utf8(data).ok()?.trim();
-    if text.is_empty() {
-        return None;
-    }
-    if text.starts_with('{') {
-        serde_json::from_str(text).ok()
-    } else {
-        Some(json!({"title":source,"message":text}))
     }
 }
 
@@ -321,7 +202,7 @@ impl Gate {
     }
     fn accept(
         &mut self,
-        source: Option<&str>,
+        source: &str,
         method: &'static str,
         peer: String,
         path: String,
@@ -334,55 +215,21 @@ impl Gate {
             return;
         }
         self.count += 1;
-        if let Some(id) = source {
-            services::dispatch(id, method, peer, path, data);
-            return;
-        }
-        let start = Instant::now();
-        let body = decode(data, &path);
-        tokio::spawn(async move {
-            let time = chrono::Local::now().format("%H:%M:%S").to_string();
-            let code = match body {
-                None => 400,
-                Some(body) => {
-                    server::Service::deliver(&body, prefs::current(), &PENDING)
-                        .await
-                        .0
-                }
-            };
-            prefs::record(prefs::RequestLog {
-                hook: None,
-                code,
-                time,
-                peer,
-                method: method.into(),
-                path,
-                elapsed_ms: start.elapsed().as_secs_f64() * 1000.,
-            });
-        });
+        services::dispatch(source, method, peer, path, data);
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn inputs_are_opt_in() {
-        for key in KEYS {
-            let cfg = defaults(key);
-            assert!(!parse(key, &cfg).unwrap().enabled);
-        }
-    }
-    #[test]
     fn restrict_multicast_and_sources() {
-        let mut c = defaults("multicast");
         for bad in ["127.0.0.1:8643", "224.0.0.1:8643", "239.10.1.1:0"] {
-            c["address"] = json!(bad);
-            assert!(validate("multicast", &c).is_err());
+            assert!(validate_group(bad, "127.0.0.1").is_err());
         }
-        c["address"] = json!("239.255.86.42:8643");
+        let addr = "239.255.86.42:8643";
+        assert!(validate_group(addr, "192.168.0.0/16").is_ok());
         for bad in ["", "::1", "10.0.0.0/99"] {
-            c["filter"] = json!(bad);
-            assert!(validate("multicast", &c).is_err());
+            assert!(validate_group(addr, bad).is_err());
         }
     }
     #[test]
@@ -398,23 +245,6 @@ mod tests {
             "mqtt://host",
         ] {
             assert!(broker(bad).is_err());
-        }
-        let mut c = defaults("mqtt");
-        c["filter"] = json!("devices/+/events/#");
-        assert!(validate("mqtt", &c).is_ok());
-        c["filter"] = json!("devices/#/events");
-        assert!(validate("mqtt", &c).is_err());
-    }
-    #[test]
-    fn device_messages() {
-        assert_eq!(
-            decode(b"open", "door"),
-            Some(json!({"title":"door","message":"open"}))
-        );
-        let event = json!({"title":"sensor","category":"flash_edge"});
-        assert_eq!(decode(event.to_string().as_bytes(), "test"), Some(event));
-        for bad in [b"{".as_slice(), b" ", &[0xff]] {
-            assert_eq!(decode(bad, "test"), None);
         }
     }
 }

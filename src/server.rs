@@ -19,7 +19,7 @@ use tokio::sync::Semaphore;
 #[cfg(test)]
 mod tests;
 
-pub(crate) struct Service {
+struct Service {
     config: Value,
     tools: Value,
     started: String,
@@ -75,15 +75,13 @@ impl Service {
     }
     fn snapshot(&self) -> Value {
         let mut config = self.settings();
-        for key in ["bind", "allow", "mqtt", "multicast", "hooks", "services"] {
+        for key in ["bind", "allow", "hooks", "services"] {
             config.as_object_mut().unwrap().remove(key);
         }
         config
     }
     async fn notify(&self, body: &Value) -> (u16, Value) {
-        Self::deliver(body, self.snapshot(), &self.pending).await
-    }
-    pub(crate) async fn deliver(body: &Value, config: Value, pending: &Semaphore) -> (u16, Value) {
+        let config = self.snapshot();
         if config["showNotifications"] == false {
             return (403, failure("Notifications disabled."));
         }
@@ -111,7 +109,7 @@ impl Service {
             }
             _ => {}
         }
-        let Ok(_permit) = pending.try_acquire() else {
+        let Ok(_permit) = self.pending.try_acquire() else {
             return (503, failure("Too many pending notifications."));
         };
         match notification::send(payload).await {
@@ -182,7 +180,7 @@ async fn handle(
     req: Request,
 ) -> Response {
     let path = match req.uri().path() {
-        p @ ("/api/status" | "/api/mcp" | "/api/notify") => p,
+        p @ ("/api/status" | "/api/mcp") => p,
         p if crate::hooks::path_id(p).is_some() => p,
         _ => "/other",
     };
@@ -220,12 +218,9 @@ async fn dispatch(service: Arc<Service>, peer: SocketAddr, req: Request) -> Resp
     let hook = crate::hooks::path_id(req.uri().path()).map(str::to_owned);
     let mut reply = match (req.method().clone(), req.uri().path()) {
         (Method::GET, "/api/status") => Json(service.status()).into_response(),
-        (Method::OPTIONS, "/api/status" | "/api/notify" | "/api/mcp") => {
-            StatusCode::NO_CONTENT.into_response()
-        }
+        (Method::OPTIONS, "/api/status" | "/api/mcp") => StatusCode::NO_CONTENT.into_response(),
         (Method::OPTIONS, _) if hook.is_some() => StatusCode::NO_CONTENT.into_response(),
-        (Method::POST, path) if matches!(path, "/api/notify" | "/api/mcp") || hook.is_some() => {
-            let rpc = req.uri().path() == "/api/mcp";
+        (Method::POST, path) if path == "/api/mcp" || hook.is_some() => {
             let bytes = match tokio::time::timeout(
                 Duration::from_secs(5),
                 to_bytes(req.into_body(), 65536),
@@ -253,14 +248,11 @@ async fn dispatch(service: Arc<Service>, peer: SocketAddr, req: Request) -> Resp
                 let (code, result) =
                     crate::hooks::fire(rule, &body, &config, &service.pending).await;
                 response(code, result)
-            } else if rpc {
+            } else {
                 match service.rpc(&body).await {
                     Some(v) => Json(v).into_response(),
                     None => StatusCode::NO_CONTENT.into_response(),
                 }
-            } else {
-                let (status, v) = service.notify(&body).await;
-                response(status, v)
             }
         }
         _ => {

@@ -1,6 +1,44 @@
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 
 extern void command(int tag);
+
+static OSStatus hotkeyPressed(EventHandlerCallRef next, EventRef event, void *context) {
+    EventHotKeyID key;
+    if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID,
+                          NULL, sizeof(key), NULL, &key) != noErr || key.signature != 'SNtc')
+        return eventNotHandledErr;
+    command((int)key.id);
+    return noErr;
+}
+
+// Panel saves arrive on the IPC thread; Carbon registrations belong to the parent main loop.
+bool set_hotkey(UInt32 tag, bool enable) {
+    if (![NSThread isMainThread]) {
+        __block bool ok;
+        dispatch_sync(dispatch_get_main_queue(), ^{ ok = set_hotkey(tag, enable); });
+        return ok;
+    }
+    static NSMutableDictionary<NSNumber *, NSValue *> *keys;
+    if (!keys) {
+        EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
+        if (InstallApplicationEventHandler(hotkeyPressed, 1, &type, NULL, NULL) != noErr)
+            return false;
+        keys = [NSMutableDictionary dictionary];
+    }
+    EventHotKeyRef ref = keys[@(tag)].pointerValue;
+    if (!enable) {
+        if (ref && UnregisterEventHotKey(ref) != noErr) return false;
+        [keys removeObjectForKey:@(tag)];
+        return true;
+    }
+    if (ref) return true;
+    EventHotKeyID key = {'SNtc', tag};
+    if (RegisterEventHotKey(tag & 255, tag & ~255u, key, GetApplicationEventTarget(),
+                            kEventHotKeyExclusive, &ref) != noErr) return false;
+    keys[@(tag)] = [NSValue valueWithPointer:ref];
+    return true;
+}
 
 void panel_appearance(int mode) {
     NSApp.appearance = mode == 0 ? nil : [NSAppearance appearanceNamed:

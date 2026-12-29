@@ -50,19 +50,6 @@ pub fn ask(request: Value) -> Result<Value, String> {
     }
 }
 
-pub fn refresh(clear: bool) {
-    if child() {
-        match ask(json!(["logs", clear]))
-            .and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
-        {
-            Ok(rows) => *prefs::LOG.lock().unwrap() = rows,
-            Err(e) => eprintln!("logs: {e}"),
-        }
-    } else if clear {
-        prefs::LOG.lock().unwrap().clear()
-    }
-}
-
 unsafe extern "C" {
     fn stop_effects();
 }
@@ -124,6 +111,12 @@ fn test_trigger(request: &Value) -> Result<(), String> {
                     && rumqttc::matches(origin, rule["rule"].as_str().unwrap()),
             )
         }
+        Some(3) => (
+            "HOTKEY",
+            rule["shortcut"].as_str().unwrap().to_owned(),
+            true,
+            true,
+        ),
         _ => return Err("无效来源".into()),
     };
     let raw = request[2].as_str().unwrap_or("");
@@ -131,7 +124,11 @@ fn test_trigger(request: &Value) -> Result<(), String> {
         return Err("请求过长".into());
     }
     let input = serde_json::from_str::<Value>(raw);
-    let peer = format!("本机测试 · {origin}");
+    let peer = if method == "HOTKEY" {
+        "本机测试".into()
+    } else {
+        format!("本机测试 · {origin}")
+    };
     let mut slot = TEST.lock().unwrap();
     if slot
         .as_ref()
@@ -167,6 +164,22 @@ fn test_trigger(request: &Value) -> Result<(), String> {
     });
     *slot = Some(rx);
     Ok(())
+}
+
+pub fn can_save(key: &str) -> bool {
+    matches!(
+        key,
+        "hooks"
+            | "services"
+            | "httpOn"
+            | "showNotifications"
+            | "showSound"
+            | "appearance"
+            | "showFlash"
+            | "showBarrage"
+            | "display"
+            | "previewSeconds"
+    )
 }
 
 fn respond(request: Value) -> Value {
@@ -214,8 +227,8 @@ fn respond(request: Value) -> Value {
         }
         Some("save") => {
             let key = request[1].as_str().unwrap_or("");
-            if matches!(key, "bind" | "allow") {
-                return json!({"error":"restart required"});
+            if !can_save(key) {
+                return json!({"error":"不支持的设置"});
             }
             let result = if key == "httpOn" {
                 request[2]
@@ -224,8 +237,6 @@ fn respond(request: Value) -> Value {
                     .and_then(crate::server::toggle_http)
             } else if matches!(key, "hooks" | "services") {
                 crate::triggers::apply(key, request[2].clone())
-            } else if matches!(key, "mqtt" | "multicast") {
-                crate::triggers::configure(key, request[2].clone(), true)
             } else {
                 prefs::set(key, request[2].clone())
             };
@@ -236,12 +247,6 @@ fn respond(request: Value) -> Value {
         }
         Some("login") => {
             prefs::login_status(request[1].as_i64().unwrap_or(0) as i32);
-            Value::Null
-        }
-        Some("preview") => {
-            if let Some(tag @ (2 | 3 | 8..=11)) = request[1].as_i64() {
-                command(tag as i32)
-            }
             Value::Null
         }
         _ => return json!({"error":"bad request"}),
@@ -321,6 +326,9 @@ mod tests {
     fn private_messages() {
         assert!(respond(json!(["save", "allow", "0.0.0.0/0"]))["error"].is_string());
         assert!(respond(json!(["save", "bind", "0.0.0.0:1"]))["error"].is_string());
+        for key in ["mqtt", "multicast", "defaultFlashDuration", "soundName"] {
+            assert!(respond(json!(["save", key, null]))["error"].is_string());
+        }
         assert!(respond(json!(["other"]))["error"].is_string());
         let entry = prefs::RequestLog {
             hook: None,
@@ -328,7 +336,7 @@ mod tests {
             time: "12:30:00".into(),
             peer: "[::1]:4567".into(),
             method: "POST".into(),
-            path: "/api/notify".into(),
+            path: "/api/hooks/build".into(),
             elapsed_ms: 1.25,
         };
         prefs::record(entry.clone());
