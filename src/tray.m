@@ -11,7 +11,8 @@ extern int tray_state(int tag);
 @interface NoticeMenu : NSObject <NSMenuDelegate>
 @end
 @implementation NoticeMenu
-- (void)menuWillOpen:(NSMenu *)menu {
+// Resolve dynamic titles before AppKit measures and positions the menu.
+- (void)menuNeedsUpdate:(NSMenu *)menu {
     [menu itemWithTag:14].title = tray_state(14) ? @"暂停全部触发器" : @"恢复接收";
     [menu itemWithTag:15].title = tray_state(15) ? @"静音" : @"恢复声音";
     [menu itemWithTag:1].title = [NSString stringWithFormat:@"我的触发器 (%d)…", tray_state(1)];
@@ -37,7 +38,7 @@ void install(void) {
     status.button.toolTip = @"SNotice";
     NSMenu *menu = [NSMenu new];
     menu.delegate = target;
-    for (NSArray *entry in @[@[@1,@"我的触发器…"],@[@6,@"请求日志…"],@[@17,@"通用设置…"],
+    for (NSArray *entry in @[@[@1,@"我的触发器 (0)…"],@[@6,@"请求日志…"],@[@17,@"通用设置…"],
                             @[],@[@14,@"暂停全部触发器"],@[@15,@"静音"],
                             @[],@[@2,@"边缘流光"],@[@3,@"弹幕"],@[],@[@4,@"退出 SNotice"]]) {
         if (!entry.count) { [menu addItem:NSMenuItem.separatorItem]; continue; }

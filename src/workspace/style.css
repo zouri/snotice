@@ -735,20 +735,15 @@ aside {
   margin: 8px 0 28px;
 }
 .logo {
-  background: #2064df;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  width: 32px;
+  flex: 0 0 32px;
   height: 32px;
 }
-.logo em {
+.logo svg {
+  /* Account for the app icon's transparent padding. */
   display: block;
-  background: white;
-  width: 2px;
-  border-radius: 3px;
+  width: 40px;
+  height: 40px;
+  transform: translate(-4px, -4px);
 }
 nav {
   display: block;

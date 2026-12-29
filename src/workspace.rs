@@ -12,6 +12,7 @@ unsafe extern "C" {
 
 pub fn open(index: i32) {
     let page = include_str!("workspace/index.html")
+        .replace("<!--__LOGO__-->", include_str!("../assets/icon.svg"))
         .replace("/*__STYLE__*/", include_str!("workspace/style.css"))
         .replace(
             "/*__APP__*/",

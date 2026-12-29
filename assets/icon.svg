@@ -1,1 +1,27 @@
-<?xml version="1.0" standalone="no"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg t="1774789586490" class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="7933" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256"><path d="M746.496 401.92c2.048-36.352-4.096-75.264-23.552-115.712-34.816-72.192-103.424-124.928-182.272-134.144-142.336-16.896-263.68 95.232-263.68 236.032 0 5.12 0 9.728 0.512 14.336 2.048 28.16-10.24 54.272-30.208 73.728-30.208 30.208-47.104 73.728-41.984 121.344 8.704 75.776 76.8 131.072 152.064 131.072H665.6c75.264 0 143.36-54.784 152.064-131.072 5.632-47.616-11.776-90.624-41.984-121.344-18.944-19.456-30.72-45.568-29.184-74.24z" fill="#CCDAFF" p-id="7934"></path><path d="M595.456 769.024H428.544c-11.776 0-25.088 11.264-25.088 25.088 0 44.032 48.64 79.36 108.544 79.36s108.544-35.328 108.544-79.36c0-13.824-13.312-25.088-25.088-25.088z" fill="#7A7AF9" p-id="7935"></path></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="echo-bg" x2=".24" y2="1"><stop stop-color="#302344"/><stop offset="1" stop-color="#0a0b1a"/></linearGradient>
+<filter id="echo-blur" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="6"/></filter>
+<path id="echo-base" d="M128 24C176 24 199 24 216 40S232 80 232 128 232 199 216 216 176 232 128 232 57 232 40 216 24 176 24 128 24 57 40 40 80 24 128 24Z"/>
+</defs>
+<use href="#echo-base" y="5" fill-opacity=".2" filter="url(#echo-blur)"/>
+<use href="#echo-base" fill="url(#echo-bg)" stroke="#000" stroke-opacity=".08"/>
+<defs>
+  <linearGradient id="echo-back" x2=".88" y2=".65"><stop offset="0" stop-color="#ffae62"/><stop offset="0.5" stop-color="#ff659e"/><stop offset="1" stop-color="#e361ff"/></linearGradient>
+  <path id="echo-backline" d="M62 147Q52 143 52 128V91Q52 70 73 70H149Q164 70 169 81"/>
+</defs>
+<g fill="none" stroke="url(#echo-back)" stroke-linejoin="round" stroke-linecap="round">
+  <use href="#echo-backline" stroke-width="14.85" opacity=".55" filter="url(#echo-blur)"/>
+  <use href="#echo-backline" stroke-width="9"/>
+  <use href="#echo-backline" stroke="#fff" stroke-width="2.34" opacity=".32"/>
+</g>
+<defs>
+  <linearGradient id="echo-front" x2=".88" y2=".65"><stop offset="0" stop-color="#a474ff"/><stop offset="0.3333333333333333" stop-color="#678aff"/><stop offset="0.6666666666666666" stop-color="#3deaff"/><stop offset="1" stop-color="#83ffe0"/></linearGradient>
+  <path id="echo-frontline" d="M146 103H99Q79 103 79 123V166Q79 186 99 186H181Q201 186 201 166V137"/>
+</defs>
+<g fill="none" stroke="url(#echo-front)" stroke-linejoin="round" stroke-linecap="round">
+  <use href="#echo-frontline" stroke-width="16.5" opacity=".55" filter="url(#echo-blur)"/>
+  <use href="#echo-frontline" stroke-width="10"/>
+  <use href="#echo-frontline" stroke="#fff" stroke-width="2.6" opacity=".32"/>
+</g>
+<path transform="translate(186 101) scale(0.36)" fill="#fff" d="M0-100C12-27 27-12 100 0C27 12 12 27 0 100C-12 27-27 12-100 0C-27-12-12-27 0-100Z"/></svg>
