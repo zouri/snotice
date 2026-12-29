@@ -53,97 +53,118 @@ fn preview(tag: i32) {
 }
 
 fn main() {
-    Application::new().run(move |cx| {
-        let (tx, rx) = async_channel::unbounded();
-        EVENTS.set(tx).unwrap();
-        let child = std::env::args().any(|a| a == "--panel-child");
-        let startup = if child {
-            panel::connect()
-        } else {
-            unsafe { install() }
-            server::start()
-        };
-        if let Err(error) = startup {
-            eprintln!("SNotice startup failed: {error}");
-            std::process::exit(1);
-        }
-        if child {
-            cx.on_window_closed(|cx| cx.quit()).detach();
-        }
-        cx.spawn(async move |cx| {
-            let mut panel_process = panel::Panel::new();
-            let mut settings: Option<WindowHandle<Settings>> = None;
-            while let Ok(tag) = rx.recv().await {
-                if cx
-                    .update(|cx| match tag {
-                        14 | 15 if !child => {
-                            let key = if tag == 14 {
-                                "showNotifications"
-                            } else {
-                                "showSound"
-                            };
-                            if let Err(e) = prefs::set(key, serde_json::json!(tray_state(tag) == 0))
-                            {
-                                eprintln!("tray: {e}")
-                            } else {
-                                panel_process.refresh_settings()
-                            }
-                        }
-                        16 if child => {
-                            if let Ok(c) = panel::ask(serde_json::json!(["config"])) {
-                                prefs::sync_child(c);
-                                workspace::refresh();
-                            }
-                        }
-                        1 | 6 | 17 if !child => {
-                            if let Err(e) = panel_process.send(tag) {
-                                eprintln!("UI: {e}")
-                            }
-                        }
-                        1 | 6 | 17 => {
-                            workspace::open(match tag {
-                                6 => 1,
-                                17 => 2,
-                                _ => 0,
-                            });
-                            cx.activate(true);
-                            if settings.is_some_and(|s| {
-                                s.update(cx, |_, w, _| w.activate_window()).is_ok()
-                            }) {
-                                return;
-                            }
-                            settings = Some(
-                                cx.open_window(
-                                    WindowOptions {
-                                        window_bounds: Some(WindowBounds::Windowed(
-                                            Bounds::centered(None, size(px(966.), px(686.)), cx),
-                                        )),
-                                        titlebar: Some(TitlebarOptions {
-                                            title: Some("SNotice".into()),
-                                            ..Default::default()
-                                        }),
-                                        is_resizable: true,
-                                        window_min_size: Some(size(px(800.), px(540.))),
-                                        ..Default::default()
-                                    },
-                                    |_, cx| cx.new(|_| Settings),
-                                )
-                                .unwrap(),
-                            );
-                        }
-                        2 | 3 if !child => preview(tag),
-                        12 if !child => panel_process.refresh_status(),
-                        7 if child => workspace::refresh(),
-                        4 => cx.quit(),
-                        256.. if !child => hotkeys::fire(tag),
-                        _ => {}
-                    })
-                    .is_err()
-                {
-                    break;
-                }
+    Application::new()
+        .with_assets(workspace::Assets)
+        .run(move |cx| {
+            let (tx, rx) = async_channel::unbounded();
+            EVENTS.set(tx).unwrap();
+            let child = std::env::args().any(|a| a == "--panel-child");
+            let startup = if child {
+                panel::connect()
+            } else {
+                unsafe { install() }
+                server::start()
+            };
+            if let Err(error) = startup {
+                eprintln!("SNotice startup failed: {error}");
+                std::process::exit(1);
             }
-        })
-        .detach();
-    });
+            if child {
+                gpui_component::init(cx);
+                workspace::appearance();
+                cx.on_window_closed(|cx| cx.quit()).detach();
+            }
+            cx.spawn(async move |cx| {
+                let mut panel_process = panel::Panel::new();
+                let mut settings: Option<WindowHandle<gpui_component::Root>> = None;
+                while let Ok(tag) = rx.recv().await {
+                    if cx
+                        .update(|cx| match tag {
+                            14 | 15 if !child => {
+                                let key = if tag == 14 {
+                                    "showNotifications"
+                                } else {
+                                    "showSound"
+                                };
+                                if let Err(e) =
+                                    prefs::set(key, serde_json::json!(tray_state(tag) == 0))
+                                {
+                                    eprintln!("tray: {e}")
+                                } else {
+                                    panel_process.refresh_settings()
+                                }
+                            }
+                            7 | 16 if child => {
+                                if tag == 16
+                                    && let Ok(c) = panel::ask(serde_json::json!(["config"]))
+                                {
+                                    prefs::sync_child(c);
+                                }
+                                if let Some(handle) = settings {
+                                    let _ = handle.update(cx, |root, _, cx| {
+                                        Settings::view(root).update(cx, |s, cx| s.refresh(cx));
+                                    });
+                                }
+                            }
+                            1 | 6 | 17 if !child => {
+                                if let Err(e) = panel_process.send(tag) {
+                                    eprintln!("UI: {e}")
+                                }
+                            }
+                            1 | 6 | 17 => {
+                                let page = workspace::Page::from_tag(tag);
+                                cx.activate(true);
+                                if settings.is_some_and(|s| {
+                                    s.update(cx, |root, w, cx| {
+                                        Settings::view(root)
+                                            .update(cx, |s, cx| s.navigate(page, w, cx));
+                                        w.activate_window()
+                                    })
+                                    .is_ok()
+                                }) {
+                                    return;
+                                }
+                                settings = Some(
+                                    cx.open_window(
+                                        WindowOptions {
+                                            // GPUI builds its first scene before open_window returns.
+                                            show: false,
+                                            window_bounds: Some(WindowBounds::Windowed(
+                                                Bounds::centered(
+                                                    None,
+                                                    size(px(966.), px(686.)),
+                                                    cx,
+                                                ),
+                                            )),
+                                            titlebar: Some(TitlebarOptions {
+                                                title: Some("SNotice".into()),
+                                                ..Default::default()
+                                            }),
+                                            is_resizable: true,
+                                            window_min_size: Some(size(px(800.), px(540.))),
+                                            ..Default::default()
+                                        },
+                                        |window, cx| {
+                                            let view = cx.new(|cx| Settings::new(page, window, cx));
+                                            window.defer(cx, |window, _| window.activate_window());
+                                            cx.new(|cx| gpui_component::Root::new(view, window, cx))
+                                        },
+                                    )
+                                    .unwrap(),
+                                );
+                            }
+                            2 | 3 if !child => preview(tag),
+                            12 if !child => panel_process.refresh_status(),
+                            4 => cx.quit(),
+                            256.. if !child => hotkeys::fire(tag),
+                            _ => {}
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        });
 }

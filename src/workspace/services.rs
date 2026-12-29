@@ -1,0 +1,541 @@
+use super::*;
+const GROUP: &str = "groups";
+const REMOTE: &str = "remotes";
+fn source(key: &str) -> usize {
+    match key {
+        "http" => 0,
+        GROUP => 1,
+        _ => 2,
+    }
+}
+fn remote_address(raw: &str) -> String {
+    let Some((scheme, host)) = raw.split_once("://") else {
+        return raw.into();
+    };
+    if host.contains(':') {
+        raw.into()
+    } else {
+        format!("{raw}:{}", if scheme == "mqtts" { 8883 } else { 1883 })
+    }
+}
+impl Settings {
+    fn service_users(&self, key: &str, id: &str) -> Vec<&str> {
+        arr(&self.cfg["hooks"])
+            .iter()
+            .filter(|d| {
+                kind(d) == source(key)
+                    && match key {
+                        GROUP => d["groupId"] == id,
+                        REMOTE => d["builtin"] != true && d["remoteId"] == id,
+                        "broker" => d["builtin"] == true,
+                        _ => true,
+                    }
+            })
+            .map(|d| strv(&d["name"]))
+            .collect()
+    }
+    fn toggle_service(&mut self, key: &str, i: Option<usize>) -> Done {
+        if key == "http" {
+            return self.save("httpOn", json!(self.cfg["httpOn"] != true));
+        }
+        let mut v = self.cfg["services"].clone();
+        let on = if let Some(i) = i {
+            &mut v[key][i]["enabled"]
+        } else {
+            &mut v["broker"]["on"]
+        };
+        *on = json!(*on != true);
+        self.save("services", v)
+    }
+    pub(super) fn broker_info(&self) -> Div {
+        let u = &self.ui;
+        let b = &self.cfg["services"]["broker"];
+        let on = b["on"] == true;
+        row()
+            .my_2()
+            .child(
+                col()
+                    .flex_1()
+                    .child(bold(format!("mqtt://127.0.0.1:{}", b["port"])))
+                    .child(u.small(format!(
+                        "{}{}",
+                        if on {
+                            "运行中"
+                        } else {
+                            "已关闭，启用后才能收到消息"
+                        },
+                        if b["auth"] == true {
+                            " · 已开启认证"
+                        } else {
+                            ""
+                        }
+                    )))
+                    .when(b["lan"] == true, |r| {
+                        r.child(u.small(format!(
+                            "局域网设备请使用这台 Mac 的局域网 IP，端口 {}。",
+                            b["port"]
+                        )))
+                    }),
+            )
+            .when(!on, |r| {
+                r.child(u.button("启用内置服务器", |s, _, _| {
+                    s.toggle_service("broker", None)
+                }))
+            })
+    }
+    pub(super) fn services(&self) -> Div {
+        let u = &self.ui;
+        let mut page = col()
+            .child(h2("服务设置"))
+            .child(h3("HTTP 服务"))
+            .child(self.service_row("http", None));
+        for (key, title, hint) in [
+            (GROUP, "局域网组播", "添加组播地址"),
+            (REMOTE, "MQTT 服务", "添加外部服务器"),
+        ] {
+            page = page.child(
+                row()
+                    .mt(px(24.))
+                    .mb_1()
+                    .child(grow().child(bold(title).text_size(px(15.))))
+                    .child(
+                        u.tool("plus", hint, move |s, w, cx| {
+                            s.open_service(key, None, w, cx)
+                        })
+                        .text_color(u.accent()),
+                    ),
+            );
+            let list = arr(&self.cfg["services"][key]);
+            if key == REMOTE {
+                page = page.child(self.service_row("broker", None))
+            } else if list.is_empty() {
+                page = page.child(u.small("暂无组播地址").my_2())
+            }
+            for i in 0..list.len() {
+                page = page.child(self.service_row(key, Some(i)))
+            }
+        }
+        page
+    }
+    fn service_row(&self, key: &'static str, i: Option<usize>) -> Div {
+        let u = &self.ui;
+        let b = &self.cfg["services"]["broker"];
+        let v = &self.cfg["services"][key][i.unwrap_or_default()];
+        let (id, name, address, on) = match key {
+            "http" => (
+                "http",
+                "本机 HTTP 服务器".into(),
+                strv(&self.cfg["bind"]).to_owned(),
+                self.cfg["httpOn"] == true,
+            ),
+            "broker" => (
+                "builtin",
+                "内置服务器".into(),
+                format!(
+                    "{}:{}",
+                    if b["lan"] == true {
+                        "0.0.0.0"
+                    } else {
+                        "127.0.0.1"
+                    },
+                    b["port"]
+                ),
+                b["on"] == true,
+            ),
+            _ => (
+                strv(&v["id"]),
+                format!(
+                    "{}{}",
+                    if key == REMOTE { "外部 · " } else { "" },
+                    strv(&v["name"])
+                ),
+                strv(&v["address"]).to_owned(),
+                v["enabled"] == true,
+            ),
+        };
+        let users = self.service_users(key, id);
+        let open = self.expanded.contains(id);
+        let id = id.to_owned();
+        let status = if !on {
+            "已关闭"
+        } else if key == "http" {
+            "运行中"
+        } else {
+            self.runtime[&id].as_str().unwrap_or("等待触发器")
+        };
+        let header = row()
+            .h(px(66.))
+            .gap_4()
+            .child(
+                u.click(
+                    row()
+                        .flex_1()
+                        .min_w_0()
+                        .child(arrow(open))
+                        .child(u.symbol(source(key), 0, 36.))
+                        .child(
+                            col()
+                                .flex_1()
+                                .child(bold(name).truncate())
+                                .child(u.small(address).font_family("Menlo").truncate()),
+                        )
+                        .child(u.small(format!("{} 个触发器", users.len()))),
+                    move |s, _, _| {
+                        s.toggle(id.clone());
+                        Ok(())
+                    },
+                ),
+            )
+            .child(u.switch(on, move |s, _, _| s.toggle_service(key, i)))
+            .child(u.tool("edit", "编辑", move |s, w, cx| {
+                s.open_service(key, i, w, cx)
+            }));
+        let mut card = col().mx(-px(10.)).px(px(10.)).rounded_lg().child(header);
+        if open {
+            let info = |label: &'static str, text: String| {
+                row()
+                    .items_start()
+                    .child(div().w(px(86.)).text_color(u.quiet()).child(label))
+                    .child(grow().child(text))
+            };
+            let mut more = col().gap_2().pl(px(72.)).pb_4().text_size(px(13.));
+            if key == "broker" {
+                more = more
+                    .child(info(
+                        "监听范围",
+                        if b["lan"] == true {
+                            "局域网"
+                        } else {
+                            "仅本机"
+                        }
+                        .into(),
+                    ))
+                    .child(info(
+                        "身份认证",
+                        if b["auth"] == true {
+                            "用户名和密码"
+                        } else {
+                            "无需认证"
+                        }
+                        .into(),
+                    ))
+                    .child(info(
+                        "连接设备",
+                        format!(
+                            "{} 台",
+                            self.runtime["clients"].as_u64().unwrap_or_default()
+                        ),
+                    ));
+            } else if key != REMOTE {
+                more = more.child(info(
+                    "来源白名单",
+                    strv(if key == GROUP {
+                        &v["rule"]
+                    } else {
+                        &self.cfg["allow"]
+                    })
+                    .into(),
+                ))
+            }
+            card = card.bg(u.group()).child(
+                more.child(info("状态", status.into()))
+                    .child(info(
+                        "关联触发器",
+                        if users.is_empty() {
+                            "暂无".into()
+                        } else {
+                            users.join("、")
+                        },
+                    ))
+                    .child(
+                        row().child(
+                            u.button("＋ 新建触发器", move |s, w, cx| {
+                                s.edit(None, source(key), i, false, w, cx)
+                            })
+                            .bg(u.bg()),
+                        ),
+                    ),
+            );
+        }
+        let hover = u.group();
+        div().child(card.id(u.id()).hover(move |r| r.bg(hover)))
+    }
+    pub(super) fn open_service(
+        &mut self,
+        key: &'static str,
+        i: Option<usize>,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Done {
+        let services = &self.cfg["services"];
+        let (form, fields) = match key {
+            "http" => (
+                json!({"host":self.cfg["bind"],"allow":self.cfg["allow"]}),
+                vec![("host", "127.0.0.1:8642"), ("allow", "127.0.0.1")],
+            ),
+            "broker" => {
+                let b = &services["broker"];
+                let mut f = b.clone();
+                f["password"] = json!("");
+                f["user"] = json!(strv(&b["user"]));
+                (
+                    f,
+                    vec![
+                        ("port", "1883"),
+                        ("user", "用户名"),
+                        (
+                            "password",
+                            if b["password"].is_null() {
+                                "至少 8 字节"
+                            } else {
+                                "留空保留原密码"
+                            },
+                        ),
+                    ],
+                )
+            }
+            _ => {
+                let v = i.map(|i| &services[key][i]).unwrap_or(&Value::Null);
+                (
+                    json!({"name":strv(&v["name"]),"address":strv(&v["address"]),"rule":strv(&v["rule"])}),
+                    vec![
+                        (
+                            "name",
+                            if key == GROUP {
+                                "例如：客厅设备"
+                            } else {
+                                "例如：办公室"
+                            },
+                        ),
+                        (
+                            "address",
+                            if key == GROUP {
+                                "239.255.86.42:8643"
+                            } else {
+                                "mqtt://broker.local:1883"
+                            },
+                        ),
+                        ("rule", "192.168.1.0/24"),
+                    ],
+                )
+            }
+        };
+        self.data["form"] = form;
+        self.modal = Some(Modal::Service(key, i));
+        self.focus.focus(w);
+        for (field, hint) in fields {
+            self.bind(&format!("/form/{field}"), hint, w, cx)
+        }
+        Ok(())
+    }
+    pub(super) fn service_form(&self, key: &'static str, i: Option<usize>) -> Div {
+        let f = &self.data["form"];
+        let u = &self.ui;
+        let mut form = col().gap_1();
+        let mut buttons = row().justify_end().mt_4();
+        match key {
+            "http" => {
+                form = form
+                    .child(h2("HTTP 设置"))
+                    .child(u.small("修改后，所有 HTTP 触发器都将使用新配置。"))
+                    .child(self.labeled("监听地址与端口", "/form/host"))
+                    .child(self.labeled("允许访问的 IP / CIDR", "/form/allow"))
+            }
+            "broker" => {
+                let lan = f["lan"] == true;
+                let auth = f["auth"] == true;
+                form = form
+                    .child(h2("内置 MQTT 服务器"))
+                    .child(div().mt_3().child("监听范围"))
+                    .child(u.select(
+                        if lan { "lan" } else { "local" },
+                        opts(&[("local", "仅本机 · 127.0.0.1"), ("lan", "局域网 · 0.0.0.0")]),
+                        |s, k, _, _| {
+                            s.data["form"]["lan"] = json!(k == "lan");
+                            if k == "lan" {
+                                s.data["form"]["auth"] = json!(true)
+                            }
+                            Ok(())
+                        },
+                    ))
+                    .child(self.labeled("监听端口", "/form/port"))
+                    .child(
+                        row()
+                            .my_2()
+                            .justify_between()
+                            .child("用户名和密码认证")
+                            .child(
+                                u.switch(auth, move |s, _, _| {
+                                    if !lan {
+                                        s.data["form"]["auth"] = json!(!auth)
+                                    }
+                                    Ok(())
+                                })
+                                .when(lan, |r| r.opacity(0.6)),
+                            ),
+                    )
+                    .when(lan, |r| {
+                        r.child(u.small("局域网模式需要认证，MQTT 连接未加密。"))
+                    })
+                    .when(auth, |r| {
+                        r.child(self.labeled("用户名", "/form/user"))
+                            .child(self.labeled("密码", "/form/password"))
+                    });
+            }
+            _ => {
+                let udp = key == GROUP;
+                form = form
+                    .child(h2(format!(
+                        "{}{}",
+                        if i.is_some() { "编辑" } else { "添加" },
+                        if udp {
+                            "组播地址"
+                        } else {
+                            "外部 MQTT 服务器"
+                        }
+                    )))
+                    .child(self.labeled(if udp { "名称" } else { "服务器名称" }, "/form/name"))
+                    .child(self.labeled(
+                        if udp {
+                            "组播地址与端口"
+                        } else {
+                            "Broker 地址"
+                        },
+                        "/form/address",
+                    ))
+                    .when(udp, |r| {
+                        r.child(self.labeled("来源白名单（IPv4 或 CIDR，逗号分隔）", "/form/rule"))
+                    })
+                    .when(!udp, |r| r.child(u.small("地址支持 mqtt:// 或 mqtts://")));
+                if let Some(i) = i {
+                    let refs = self
+                        .service_users(key, strv(&self.cfg["services"][key][i]["id"]))
+                        .len();
+                    if refs > 0 {
+                        form = form.child(u.small(format!(
+                            "修改将同步应用到 {refs} 个触发器。删除前请先切换这些触发器的服务。"
+                        )))
+                    } else {
+                        buttons = buttons
+                            .child(
+                                u.button("删除", move |s, _, _| {
+                                    s.check(
+                                        format!("删除「{}」？", strv(&s.data["form"]["name"])),
+                                        move |s, _, _| {
+                                            let mut v = s.cfg["services"].clone();
+                                            v[key].as_array_mut().unwrap().remove(i);
+                                            s.save("services", v)?;
+                                            s.close_modal();
+                                            Ok(())
+                                        },
+                                    );
+                                    Ok(())
+                                })
+                                .text_color(u.danger()),
+                            )
+                            .child(grow())
+                    }
+                }
+            }
+        }
+        form.child(
+            buttons
+                .child(u.button("取消", |s, _, _| {
+                    s.close_modal();
+                    Ok(())
+                }))
+                .child(u.primary("保存", move |s, _, _| s.commit_service(key, i))),
+        )
+    }
+    pub(super) fn commit_service(&mut self, key: &str, i: Option<usize>) -> Done {
+        let f = &self.data["form"];
+        let mut v = self.cfg["services"].clone();
+        if key == "http" {
+            let host = strv(&f["host"]).trim();
+            let rules = strv(&f["allow"]).trim();
+            let addr = host
+                .parse::<std::net::SocketAddrV4>()
+                .map_err(|_| "请检查 IPv4 地址、端口和白名单")?;
+            if addr.port() == 0 || v["broker"]["port"] == addr.port() {
+                return Err("HTTP 端口无效或已分配给 MQTT 服务".into());
+            }
+            self.cfg = prefs::update_network(host, rules)?;
+        } else if key == "broker" {
+            let mut b = f.clone();
+            let port = b["port"]
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .or_else(|| strv(&b["port"]).trim().parse().ok())
+                .filter(|p| *p > 0)
+                .ok_or("端口范围为 1 到 65535")?;
+            if strv(&self.cfg["bind"]).rsplit(':').next() == Some(&port.to_string()) {
+                return Err("该端口已分配给 HTTP 服务".into());
+            }
+            b["port"] = json!(port);
+            if b["auth"] == true {
+                b["user"] = json!(strv(&b["user"]).trim());
+                if b["password"] == "" {
+                    b["password"] = v[key]["password"].clone()
+                }
+            } else {
+                for k in ["user", "password"] {
+                    b.as_object_mut().unwrap().remove(k);
+                }
+            }
+            v[key] = b;
+            self.save("services", v)?;
+        } else {
+            let name = strv(&f["name"]).trim();
+            let addr = strv(&f["address"]).trim();
+            let list = v[key].as_array_mut().ok_or("缺少服务列表")?;
+            if name.is_empty()
+                || list
+                    .iter()
+                    .enumerate()
+                    .any(|(j, v)| Some(j) != i && v["name"] == name)
+            {
+                return Err("请输入不重复的名称".into());
+            }
+            let mut item = i
+                .map(|i| list[i].clone())
+                .unwrap_or_else(|| json!({"id":uid(),"enabled":true}));
+            item["name"] = json!(name);
+            if key == GROUP {
+                item["address"] = json!(addr);
+                item["rule"] = json!(
+                    strv(&f["rule"])
+                        .split(',')
+                        .map(str::trim)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                );
+            } else {
+                item["address"] = json!(remote_address(addr))
+            }
+            let id = item["id"].clone();
+            if let Some(i) = i {
+                list[i] = item
+            } else {
+                list.push(item)
+            }
+            self.save("services", v)?;
+            if matches!(self.page, Page::Edit(_)) {
+                self.data["d"][if key == GROUP { "groupId" } else { "remoteId" }] = id
+            }
+        }
+        self.close_modal();
+        self.note("设置已保存");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remote_address;
+    #[test]
+    fn mqtt_default_ports_respect_transport() {
+        assert_eq!(remote_address("mqtt://device"), "mqtt://device:1883");
+        assert_eq!(remote_address("mqtts://device"), "mqtts://device:8883");
+        assert_eq!(remote_address("mqtts://device:1234"), "mqtts://device:1234");
+    }
+}

@@ -31,7 +31,7 @@ fn parse(kind: &str, raw: &str) -> Result<Value, String> {
         .filter(|v| typed(kind, v))
         .ok_or_else(|| format!("需要 {kind} 类型的值"))
 }
-fn template(text: &str, values: &Value) -> Result<String, String> {
+pub(crate) fn template(text: &str, values: &Value) -> Result<String, String> {
     let mut out = String::new();
     let mut rest = text;
     while let Some((head, tail)) = rest.split_once('{') {

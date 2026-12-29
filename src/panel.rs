@@ -347,7 +347,7 @@ impl Panel {
                 }
             }
             drop(input);
-            // Closing the settings window can bypass the library dialog's close handler.
+            // The child may quit while a custom sound is playing.
             unsafe { preview_custom_tone(std::ptr::null(), 0., -1., -1.) };
             let _ = process.wait();
         });

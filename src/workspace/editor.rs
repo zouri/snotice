@@ -1,0 +1,658 @@
+use super::*;
+use pages::effects;
+
+fn draft(t: usize, cfg: &Value, service: Option<usize>) -> Value {
+    let mut d = json!({"name":"","enabled":true,"type":t,"fx":[0],"cfg":{},"fields":[]});
+    let services = &cfg["services"];
+    match t {
+        1 => {
+            d["fields"] = json!([["user", "小林", true], ["text", "晚上好！", true]]);
+            d["body"] = json!("{user}：{text}");
+            d["groupId"] = services["groups"][service.unwrap_or_default()]["id"].clone()
+        }
+        2 => {
+            d["rule"] = json!("snotice/events");
+            d["builtin"] = json!(service.is_none());
+            d["fields"] = json!([["host", "web-01", true], ["cpu", "95", true]]);
+            d["body"] = json!("{host} CPU 占用 {cpu}%");
+            if let Some(i) = service {
+                d["remoteId"] = services["remotes"][i]["id"].clone()
+            }
+        }
+        3 => {
+            d["shortcut"] = json!("⌥⌘N");
+            d["body"] = json!("休息一下")
+        }
+        _ => {
+            d["fields"] = json!([["project", "SNotice", true], ["version", "1.2.0", false]]);
+            d["body"] = json!("{project} {version} 构建完成")
+        }
+    }
+    d
+}
+fn normalize(d: &mut Value, cfg: &Value) {
+    let c = &d["cfg"];
+    let speed = c["speed"].as_f64().unwrap_or(6.);
+    let mut defaults = json!({
+        "seconds":4,"title":"","edge":"#2675ed","width":8,"edgeTime":2,"edgeTrail":20,
+        "edgeStyle":cfg["defaultEdgeStyle"].as_str().unwrap_or("sweep"),
+        "edgeOpacity":(cfg["defaultFlashEdgeOpacity"].as_f64().unwrap_or(0.92)*100.).round() as u64,
+        "edgeSpeed":(200./c["edgeTime"].as_f64().unwrap_or(2.)).round() as u64,
+        "fill":"#ff763d","opacity":16,"fillTime":2,"fillFrequency":1.5,
+        "ink":"#ffdd59","fontFamily":"","fontWeight":"bold","strokeColor":"#000000","strokeWidth":1.5,
+        "inkOpacity":(cfg["barrageOpacity"].as_f64().unwrap_or(1.)*100.).round() as u64,
+        "barrageBackground":"#10212e","backgroundOpacity":93,"size":32,"lane":22,"line":"",
+        "barrageTime":speed as u64,"scrollSpeed":(600./speed).round() as u64,
+        "tone":"system:Glass.aiff","volume":20
+    });
+    if let Some(map) = c.as_object() {
+        for (k, v) in map {
+            if !v.is_null() && k != "speed" {
+                defaults[k] = v.clone()
+            }
+        }
+    }
+    if let Some(tone) = c["tone"].as_u64() {
+        defaults["tone"] = json!(match tone {
+            440 => "system:Pop.aiff",
+            880 => "system:Ping.aiff",
+            _ => "system:Glass.aiff",
+        })
+    }
+    d["cfg"] = defaults;
+    for f in d["fields"].as_array_mut().unwrap() {
+        *f = json!([
+            f[0],
+            f[1],
+            f[2],
+            f[3].as_str().unwrap_or("string"),
+            strv(&f[4])
+        ]);
+    }
+}
+pub(super) fn sample(d: &Value) -> [String; 3] {
+    let mut values = json!({});
+    for f in arr(&d["fields"]) {
+        values[strv(&f[0])] = if strv(&f[1]).trim().is_empty() && f[2] == false {
+            f[4].clone()
+        } else {
+            f[1].clone()
+        }
+    }
+    let fill = |v: &Value| crate::hooks::template(strv(v), &values).unwrap_or_default();
+    let mut title = fill(&d["cfg"]["title"]);
+    if title.is_empty() {
+        title = strv(&d["name"]).trim().to_owned()
+    }
+    if title.is_empty() {
+        title = "未命名触发器".into()
+    }
+    let body = fill(&d["body"]);
+    let line = if strv(&d["cfg"]["line"]).trim().is_empty() {
+        body.clone()
+    } else {
+        fill(&d["cfg"]["line"])
+    };
+    [title, body, line]
+}
+
+impl Settings {
+    pub(super) fn edit(
+        &mut self,
+        index: Option<usize>,
+        t: usize,
+        service: Option<usize>,
+        copy: bool,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Done {
+        self.navigate(Page::Edit(index.filter(|_| !copy)), w, cx);
+        let mut d = index
+            .map(|i| self.cfg["hooks"][i].clone())
+            .unwrap_or_else(|| draft(t, &self.cfg, service));
+        normalize(&mut d, &self.cfg);
+        if copy {
+            d["name"] = json!(format!("{} 副本", strv(&d["name"])));
+            d.as_object_mut().unwrap().remove("id");
+        }
+        self.expanded.insert(format!("fx{}", d["fx"][0]));
+        self.data["d"] = d;
+        self.data["copy"] = json!(copy);
+        for (path, hint) in [
+            ("/d/name", "例如：构建完成"),
+            ("/d/body", ""),
+            ("/d/cfg/title", "默认使用触发器名称"),
+            ("/d/cfg/line", "默认使用下方通知内容"),
+            ("/d/rule", "snotice/events"),
+        ] {
+            self.bind(path, hint, w, cx)
+        }
+        self.bind_fields(w, cx);
+        self.init_effects(w, cx)?;
+        Ok(())
+    }
+    fn bind_fields(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.inputs.retain(|k, _| !k.starts_with("/d/fields/"));
+        for i in 0..arr(&self.data["d"]["fields"]).len() {
+            for (j, hint) in [(0, "字段名"), (1, "示例值"), (4, "默认值")] {
+                self.bind(&format!("/d/fields/{i}/{j}"), hint, w, cx)
+            }
+        }
+    }
+    pub(super) fn commit(&mut self, w: &mut Window, cx: &mut Cx) -> Done {
+        let Page::Edit(i) = self.page else {
+            return Ok(());
+        };
+        let mut d = self.data["d"].clone();
+        let name = strv(&d["name"]).trim().to_owned();
+        if name.is_empty() {
+            return Err("请输入触发器名称".into());
+        }
+        let mut hooks = arr(&self.cfg["hooks"]).to_vec();
+        if hooks
+            .iter()
+            .enumerate()
+            .any(|(n, a)| i != Some(n) && a["name"] == name)
+        {
+            return Err("这个名称已经存在".into());
+        }
+        d["name"] = json!(name);
+        d.as_object_mut().unwrap().remove("address");
+        match kind(&d) {
+            1 if self.linked(&d).is_null() => return Err("请选择或添加组播地址".into()),
+            2 => {
+                if d["builtin"] == true {
+                    d.as_object_mut().unwrap().remove("remoteId");
+                } else if self.linked(&d).is_null() {
+                    return Err("请选择或添加外部 MQTT 服务器".into());
+                }
+                d["rule"] = json!(strv(&d["rule"]).trim());
+                if !rumqttc::valid_filter(strv(&d["rule"])) {
+                    return Err("请检查订阅主题".into());
+                }
+            }
+            _ => {
+                d.as_object_mut().unwrap().remove("rule");
+            }
+        }
+        let blocked = self.blocked(&d);
+        let paused = d["enabled"] != true || self.cfg["showNotifications"] == false;
+        let target = i.unwrap_or(hooks.len());
+        if let Some(i) = i {
+            hooks[i] = d
+        } else {
+            d["id"] = json!(uid());
+            hooks.push(d)
+        }
+        self.save("hooks", Value::Array(hooks))?;
+        self.navigate(Page::Detail(target), w, cx);
+        self.note(if blocked {
+            "已保存，关联服务尚未启用"
+        } else if i.is_some() {
+            "修改已保存"
+        } else if paused {
+            "已创建 · 已暂停"
+        } else {
+            "已创建 · 等待触发"
+        });
+        Ok(())
+    }
+    fn source_form(&self, d: &Value) -> Div {
+        let u = &self.ui;
+        let t = kind(d);
+        if t == 0 {
+            return col().mt_3().text_color(u.quiet()).child(format!(
+                "POST · {}/api/hooks/{}",
+                strv(&self.cfg["bind"]),
+                d["id"].as_str().unwrap_or("创建后分配")
+            ));
+        }
+        if t == 3 {
+            return col().child(h3("全局快捷键")).child(
+                u.click(
+                    row()
+                        .justify_center()
+                        .border_1()
+                        .border_color(if self.recording { u.accent() } else { u.line() })
+                        .rounded_md()
+                        .h(px(36.))
+                        .w(px(168.))
+                        .child(bold(
+                            if self.recording {
+                                "请按下组合键"
+                            } else {
+                                strv(&d["shortcut"])
+                            }
+                            .to_owned(),
+                        )),
+                    |s, w, _| {
+                        s.focus.focus(w);
+                        s.recording = true;
+                        Ok(())
+                    },
+                )
+                .on_mouse_down_out({
+                    let weak = self.ui.view.clone();
+                    move |_, _, cx| {
+                        let _ = weak.update(cx, |s, cx| {
+                            if s.recording {
+                                s.recording = false;
+                                cx.notify()
+                            }
+                        });
+                    }
+                }),
+            );
+        }
+        let udp = t == 1;
+        let builtin = !udp && d["builtin"] == true;
+        let mut form = col().child(h3(if udp {
+            "局域网组播"
+        } else {
+            "MQTT 服务器"
+        }));
+        if !udp {
+            let mut choice = row().gap_1();
+            for (v, label) in [(true, "内置服务器"), (false, "外部服务器")] {
+                choice = choice.child(
+                    u.button(label, move |s, _, _| {
+                        let d = &mut s.data["d"];
+                        d["builtin"] = json!(v);
+                        if !v && d["remoteId"].is_null() {
+                            d["remoteId"] = s.cfg["services"]["remotes"][0]["id"].clone()
+                        }
+                        Ok(())
+                    })
+                    .when(v == builtin, |r| r.bg(rgb(0x2064df)).text_color(white())),
+                );
+            }
+            form = form.child(choice.mb_2());
+        }
+        if builtin {
+            form = form.child(self.broker_info())
+        } else {
+            let (key, id, label) = if udp {
+                ("groups", "groupId", "组播地址")
+            } else {
+                ("remotes", "remoteId", "外部服务器")
+            };
+            let v = self.linked(d);
+            let options = arr(&self.cfg["services"][key])
+                .iter()
+                .map(|a| (strv(&a["id"]).into(), strv(&a["name"]).into()))
+                .collect::<Vec<_>>();
+            let mut r = row();
+            if options.is_empty() {
+                r = r.child(grow().child(format!("尚未配置{label}")))
+            } else {
+                r = r.child(
+                    u.select(
+                        d[id].as_str().unwrap_or("请选择"),
+                        options,
+                        move |s, k, _, _| {
+                            s.data["d"][id] = json!(k);
+                            Ok(())
+                        },
+                    )
+                    .flex_1()
+                    .min_w_0(),
+                )
+            }
+            form = form
+                .child(
+                    r.child(u.button(format!("＋ 添加{label}"), move |s, w, cx| {
+                        s.open_service(key, None, w, cx)
+                    })),
+                )
+                .when(!v.is_null(), |r| {
+                    r.child(
+                        u.small(if udp {
+                            format!(
+                                "{}　·　来源白名单：{}",
+                                strv(&v["address"]),
+                                strv(&v["rule"])
+                            )
+                        } else {
+                            strv(&v["address"]).to_owned()
+                        })
+                        .mt_2(),
+                    )
+                });
+        }
+        form.when(!udp, |r| r.child(self.labeled("订阅主题", "/d/rule")))
+    }
+    fn fields(&self, d: &Value) -> Div {
+        let u = &self.ui;
+        let mut root = col()
+            .gap_2()
+            .child(
+                row()
+                    .mt_5()
+                    .child(grow().child(bold("输入参数")))
+                    .child(u.button("＋ 添加字段", |s, w, cx| {
+                        let fields = s.data["d"]["fields"].as_array_mut().unwrap();
+                        if fields.len() >= 64 {
+                            return Err("最多 64 个字段".into());
+                        }
+                        fields.push(json!(["", "", true, "string", ""]));
+                        s.bind_fields(w, cx);
+                        Ok(())
+                    })),
+            )
+            .child(
+                row()
+                    .gap_2()
+                    .child(grow().child(u.small("字段名")))
+                    .child(u.small("类型").w(px(86.)))
+                    .child(grow().child(u.small("示例值")))
+                    .child(grow().child(u.small("默认值")))
+                    .child(div().w(px(103.))),
+            );
+        for (i, f) in arr(&d["fields"]).iter().enumerate() {
+            let field = |n: usize| self.input(&format!("/d/fields/{i}/{n}"));
+            let required = f[2] == true;
+            root = root.child(
+                row()
+                    .gap_2()
+                    .child(field(0))
+                    .child(
+                        u.select(
+                            strv(&f[3]),
+                            opts(&[
+                                ("string", "文本"),
+                                ("number", "数字"),
+                                ("boolean", "布尔值"),
+                            ]),
+                            move |s, k, _, _| {
+                                s.data["d"]["fields"][i][3] = json!(k);
+                                Ok(())
+                            },
+                        )
+                        .w(px(86.)),
+                    )
+                    .child(field(1))
+                    .child(if required {
+                        grow().rounded_md().h(px(36.)).bg(u.group())
+                    } else {
+                        field(4)
+                    })
+                    .child(
+                        u.click(
+                            row()
+                                .gap_1()
+                                .w(px(58.))
+                                .child(
+                                    row()
+                                        .size(px(15.))
+                                        .rounded(px(4.))
+                                        .border_1()
+                                        .border_color(u.line())
+                                        .justify_center()
+                                        .when(required, |r| {
+                                            r.bg(rgb(0x2064df))
+                                                .text_color(white())
+                                                .child(icon("check", 13.))
+                                        }),
+                                )
+                                .child("必填"),
+                            move |s, _, _| {
+                                s.data["d"]["fields"][i][2] = json!(!required);
+                                Ok(())
+                            },
+                        ),
+                    )
+                    .child(
+                        u.button("×", move |s, w, cx| {
+                            s.data["d"]["fields"].as_array_mut().unwrap().remove(i);
+                            s.bind_fields(w, cx);
+                            Ok(())
+                        })
+                        .bg(u.bg())
+                        .w(px(36.))
+                        .text_size(px(20.))
+                        .text_color(u.quiet()),
+                    ),
+            );
+        }
+        root
+    }
+    pub(super) fn body_form(&self) -> Div {
+        let d = &self.data["d"];
+        let u = &self.ui;
+        let mut chips = row().gap_1().flex_wrap();
+        for f in arr(&d["fields"]) {
+            if strv(&f[0]).is_empty() {
+                continue;
+            }
+            let tag = format!("{{{}}}", strv(&f[0]));
+            chips = chips.child(
+                u.button(tag.clone(), move |s, w, cx| {
+                    let text = s.inputs["/d/body"].update(cx, |i, cx| {
+                        i.focus(w, cx);
+                        i.replace(tag.clone(), w, cx);
+                        i.value().to_string()
+                    });
+                    s.data["d"]["body"] = json!(text);
+                    Ok(())
+                })
+                .bg(u.field())
+                .h(px(28.)),
+            );
+        }
+        col()
+            .gap_2()
+            .child(row().child(bold("通知内容")).when(kind(d) != 3, |r| {
+                r.child(u.small("标题和弹幕也可使用 {字段名}"))
+            }))
+            .child(self.input("/d/body").flex_none())
+            .child(chips)
+    }
+    fn choose(&mut self, n: usize, w: &mut Window, cx: &mut Cx) -> Done {
+        let fx = self.data["d"]["fx"].as_array_mut().unwrap();
+        if fx.contains(&json!(n)) {
+            if fx.len() == 1 {
+                return Err("至少保留一种通知效果".into());
+            }
+            fx.retain(|v| *v != n);
+            self.expanded.remove(&format!("fx{n}"));
+            if self.expanded.is_empty() {
+                self.expanded.insert(format!("fx{}", fx[0]));
+            }
+        } else {
+            fx.push(json!(n));
+            fx.sort_by_key(|v| v.as_u64());
+            self.expanded.clear();
+            self.expanded.insert(format!("fx{n}"));
+        }
+        self.start = Instant::now();
+        self.init_effects(w, cx)
+    }
+    pub(super) fn play_sample(&mut self, fx: Option<usize>) -> Done {
+        self.audio.pending = None;
+        let mut rule = self.data["d"].clone();
+        if strv(&rule["name"]).trim().is_empty() {
+            rule["name"] = json!("预览")
+        }
+        if let Some(n) = fx {
+            rule["fx"] = json!([n])
+        }
+        panel::ask(json!(["sample", rule]))?;
+        self.note("已提交预览");
+        Ok(())
+    }
+    pub(super) fn editor(&self, i: Option<usize>) -> Div {
+        let d = &self.data["d"];
+        let u = &self.ui;
+        let t = kind(d);
+        let enabled = d["enabled"] == true;
+        let fx = arr(&d["fx"]);
+        let title = if self.data["copy"] == true {
+            "复制为新触发器".into()
+        } else {
+            format!(
+                "{} {} 触发器",
+                if i.is_some() { "编辑" } else { "新建" },
+                SOURCES[t]
+            )
+        };
+        let mut page = col()
+            .child(row().child(h2(title)).child(u.button(
+                format!("我的触发器 ({})", arr(&self.cfg["hooks"]).len()),
+                back,
+            )))
+            .child(
+                row()
+                    .mt_5()
+                    .mb_3()
+                    .child(grow().child(bold("触发器名称")))
+                    .child("启用")
+                    .child(u.switch(enabled, move |s, _, _| {
+                        s.data["d"]["enabled"] = json!(!enabled);
+                        Ok(())
+                    })),
+            )
+            .child(self.input("/d/name").flex_none())
+            .child(self.source_form(d))
+            .when(t != 3, |r| r.child(self.fields(d)))
+            .child(
+                row()
+                    .mt_5()
+                    .mb_3()
+                    .child(bold("通知效果"))
+                    .child(u.small("可多选，同时触发")),
+            );
+        let mut choices = row().gap_2();
+        for (n, label) in EFFECTS.iter().enumerate() {
+            let on = fx.contains(&json!(n));
+            let hover = u.hover();
+            choices = choices.child(
+                u.click(
+                    col()
+                        .relative()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .h(px(76.))
+                        .gap_1()
+                        .border_1()
+                        .rounded(px(7.))
+                        .bg(u.group())
+                        .border_color(u.group())
+                        .when(on, |r| {
+                            r.bg(u.tint())
+                                .border_color(rgb(0x3984ef))
+                                .text_color(u.accent())
+                        })
+                        .child(icon(format!("effect{n}"), 22.).text_color(if on {
+                            u.accent()
+                        } else {
+                            u.fg()
+                        }))
+                        .child(*label)
+                        .child(
+                            row()
+                                .absolute()
+                                .right_2()
+                                .top_2()
+                                .size(px(15.))
+                                .justify_center()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(u.line())
+                                .when(on, |r| {
+                                    r.bg(rgb(0x1469df))
+                                        .text_color(white())
+                                        .child(icon("check", 13.))
+                                }),
+                        ),
+                    move |s, w, cx| s.choose(n, w, cx),
+                )
+                .when(!on, |r| r.hover(move |r| r.bg(hover))),
+            );
+        }
+        page = page.child(choices.mb_3());
+        let msg = sample(d);
+        for n in fx.iter().filter_map(Value::as_u64).map(|n| n as usize) {
+            let key = format!("fx{n}");
+            let open = self.expanded.contains(&key);
+            let mut panel = u.panel().my_1().child(u.click(
+                row().child(arrow(open)).child(bold(EFFECTS[n])),
+                move |s, _, _| {
+                    s.start = Instant::now();
+                    s.toggle(key.clone());
+                    Ok(())
+                },
+            ));
+            if open {
+                panel = panel.child(self.effect(n, &msg)).child(
+                    row()
+                        .justify_end()
+                        .mt_3()
+                        .child(u.small("仅预览当前效果"))
+                        .child(
+                            u.button(
+                                if n == 4 { "试听" } else { "单独预览" },
+                                move |s, _, _| s.play_sample(Some(n)),
+                            )
+                            .bg(u.bg()),
+                        ),
+                );
+            }
+            page = page.child(panel);
+        }
+        if !self.expanded.contains("fx0") {
+            page = page.child(self.body_form().mt_4())
+        }
+        page.child(
+            u.panel()
+                .mt_3()
+                .gap_2()
+                .child(u.small(format!("效果预览 · {}", effects(d))))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .child(bold(msg[0].clone()))
+                        .child(msg[1].clone()),
+                )
+                .when(fx.contains(&json!(3)), |r| {
+                    r.child(format!("弹幕：{}", msg[2]))
+                }),
+        )
+        .child(
+            row()
+                .mt_3()
+                .child(u.button("预览全部效果", |s, _, _| s.play_sample(None)))
+                .child(u.button("停止", |s, _, _| {
+                    s.audio.pending = None;
+                    panel::ask(json!(["stop"]))?;
+                    Ok(())
+                })),
+        )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{draft, json, normalize, sample};
+    #[test]
+    fn draft_compatibility() {
+        let cfg = json!({"services":{"groups":[{"id":"home"}]}});
+        for t in 0..4 {
+            let mut d = draft(t, &cfg, None);
+            d["name"] = json!("新规则");
+            d["id"] = json!("test");
+            normalize(&mut d, &cfg);
+            assert!(!sample(&d)[1].is_empty());
+            crate::hooks::validate(&json!([d])).unwrap();
+        }
+    }
+    #[test]
+    fn legacy_speed_tone_and_defaults() {
+        let mut d = json!({"fields":[["key","",false,"string","替代"]],"cfg":{"speed":12,"tone":880,"edgeTime":4},"body":"{key}"});
+        normalize(&mut d, &json!({}));
+        assert_eq!(d["cfg"]["scrollSpeed"], 50);
+        assert_eq!(d["cfg"]["barrageTime"], 12);
+        assert_eq!(d["cfg"]["edgeSpeed"], 50);
+        assert_eq!(d["cfg"]["tone"], "system:Ping.aiff");
+        assert_eq!(sample(&d)[1], "替代");
+    }
+}

@@ -32,7 +32,7 @@ fn main() {
                 &target,
                 "-emit-object",
                 "src/Overlay.swift",
-                "src/Workspace.swift",
+                "src/SoundLibrary.swift",
                 "-o",
                 &swift
             ])
@@ -51,8 +51,7 @@ fn main() {
     println!("cargo:rustc-link-arg={swift}");
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     println!("cargo:rerun-if-changed=src/Overlay.swift");
-    println!("cargo:rerun-if-changed=src/Workspace.swift");
-    println!("cargo:rustc-link-lib=framework=WebKit");
+    println!("cargo:rerun-if-changed=src/SoundLibrary.swift");
     let obj = format!("{}/tray.o", env::var("OUT_DIR").unwrap());
     assert!(
         Command::new("clang")
