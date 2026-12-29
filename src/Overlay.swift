@@ -338,10 +338,20 @@ private final class ScreenOverlay {
       let count = min(100, notice.edgeRepeat ?? 2)
       let duration = max(0.5, seconds)
       lifetime = min(300, duration * Double(count))
-      // 100% is a two-second cycle. The window timer ends any partial last cycle.
+      // 100% is a two-second cycle.
       let cycle = notice.edgeSpeed.map { 200 / min(400, max(25, $0)) } ?? duration
       let cycles = Int(ceil(lifetime / cycle))
-      applyEdgeStyle(style: EdgeLightingStyle(rawValue: notice.edgeStyle ?? "") ?? .sweep, rootLayer: container.layer!,
+      // End even a partial cycle on Core Animation's clock, independent of main-queue cleanup.
+      let edge = CALayer()
+      edge.frame = container.bounds
+      edge.opacity = 0
+      let visible = CABasicAnimation(keyPath: "opacity")
+      visible.fromValue = 1
+      visible.toValue = 1
+      visible.duration = lifetime
+      edge.add(visible, forKey: "edgeLifetime")
+      container.layer?.addSublayer(edge)
+      applyEdgeStyle(style: EdgeLightingStyle(rawValue: notice.edgeStyle ?? "") ?? .sweep, rootLayer: edge,
         geometry: geometry, color: parseColor(notice.flashColor ?? "#19DFC0"),
         opacity: notice.edgeOpacity ?? 1, trailFraction: min(50, max(5, notice.edgeTrail ?? 20)) / 100,
         cycleSeconds: cycle, repeatCount: cycles)
@@ -349,9 +359,9 @@ private final class ScreenOverlay {
       // Direct notifications without separate background settings use whole-window opacity.
       if notice.backgroundOpacity == nil { window.alphaValue = notice.barrageOpacity ?? 1 }
       for row in 0..<rows {
-        let travel = appendBarrage(in: container, seconds: seconds, notice: notice,
+        let rowLifetime = appendBarrage(in: container, seconds: seconds, notice: notice,
           fontSize: fontSize, offset: CGFloat(row) * rowHeight)
-        if notice.travelSeconds == nil { lifetime = max(lifetime, travel) }
+        lifetime = max(lifetime, rowLifetime)
       }
     }
     window.orderFrontRegardless()
@@ -445,9 +455,14 @@ private final class ScreenOverlay {
       move.repeatCount = .infinity
       // Center short notifications on the visible part of the pass.
       move.timeOffset = max(0, (travel - seconds) / 2)
-    } else {
-      move.duration = min(300, max(seconds, distance / (notice.barrageSpeed ?? .infinity)))
+      // Bound the offset loop independently of window cleanup. The model position is offscreen.
+      let scroll = CAAnimationGroup()
+      scroll.animations = [move]
+      scroll.duration = seconds
+      group.add(scroll, forKey: "barrage")
+      return seconds
     }
+    move.duration = min(300, max(seconds, distance / (notice.barrageSpeed ?? .infinity)))
     group.add(move, forKey: "barrage")
     return move.duration
   }
