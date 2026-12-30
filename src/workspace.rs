@@ -37,6 +37,7 @@ use sounds::{Audio, media};
 type Cx<'a> = Context<'a, Settings>;
 type Done = std::result::Result<(), String>;
 const SOURCES: [&str; 4] = ["HTTP", "局域网组播", "MQTT", "快捷键"];
+const SOURCE_TITLES: [&str; 4] = ["HTTP 请求", "UDP 组播", "MQTT 订阅", "全局快捷键"];
 const EFFECTS: [&str; 6] = [
     "系统通知",
     "边缘闪光",
@@ -581,7 +582,6 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
         self.sync_focus(w, cx);
-        self.ui.scroll = Some(self.scroll.clone());
         self.ui.next.set(0);
         self.sync_animation_preview(w, cx);
         let layout = layout::Layout::for_window(
@@ -591,6 +591,9 @@ impl Render for Settings {
         self.follow_resize(w, cx);
         self.layout = layout;
         let padding = self.layout.padding;
+        // Fixed list controls should not scroll the results when they receive focus.
+        let list_header = (self.page == Page::List).then(|| self.list_header());
+        self.ui.scroll = Some(self.scroll.clone());
         let body = match self.page {
             Page::List => self.anchor_rows(self.list()),
             Page::Library(tab) => self.library_page(tab),
@@ -609,7 +612,9 @@ impl Render for Settings {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .px(px(padding))
-            .pt(px(if self.sections.is_empty() {
+            .pt(px(if list_header.is_some() {
+                0.
+            } else if self.sections.is_empty() {
                 padding
             } else {
                 16.
@@ -640,6 +645,7 @@ impl Render for Settings {
                     )
                 },
             )
+            .children(list_header)
             .when(!self.sections.is_empty(), |r| r.child(self.section_bar()))
             .child(
                 row()
@@ -691,11 +697,11 @@ impl Render for Settings {
                 row()
                     .justify_end()
                     .px(px(padding))
-                    .py(px(if self.layout.compact { 10. } else { 16. }))
+                    .py(px(10.))
                     .border_t_1()
                     .border_color(u.line())
-                    .child(u.button("预览全部效果", |s, _, _| s.play_sample(None)))
-                    .child(u.button("停止预览", |s, _, _| {
+                    .child(u.button("预览全部", |s, _, _| s.play_sample(None)))
+                    .child(u.tool("square", "停止预览", |s, _, _| {
                         s.audio.pending = None;
                         panel::ask(json!(["stop"]))?;
                         Ok(())

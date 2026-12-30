@@ -150,12 +150,21 @@ impl Settings {
 
     pub(super) fn section_bar(&self) -> Div {
         let u = &self.ui;
+        let nested = matches!(self.page, Page::Edit(_) | Page::Detail(_));
         let mut bar = row()
             .gap_1()
             .px(px(self.layout.padding))
             .py_2()
             .border_b_1()
-            .border_color(u.line());
+            .border_color(u.line())
+            .when(nested, |bar| {
+                bar.child(
+                    u.tool("chevron-left", "返回我的触发器", back)
+                        .ml(-px(8.))
+                        .size(px(30.)),
+                )
+                .child(div().w(px(1.)).h(px(16.)).mx_2().bg(u.line()))
+            });
         for section in &self.sections {
             let name = section.name;
             if EFFECTS.contains(&name) || (name == "输入参数" && kind(&self.data["d"]) == 3) {
@@ -179,6 +188,7 @@ impl Settings {
                     Ok(())
                 })
                 .bg(u.bg())
+                .when(nested, |r| r.text_color(u.quiet()).text_size(px(13.)))
                 .h(px(30.))
                 .px_2(),
             );

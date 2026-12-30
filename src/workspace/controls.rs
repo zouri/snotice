@@ -485,7 +485,17 @@ impl Ui {
             .size(px(size))
             .rounded(px(7.))
             .bg(bg)
-            .child(icon(format!("source{t}"), size * 0.53).text_color(fg))
+            .child(
+                icon(
+                    format!("source{t}"),
+                    size * match t {
+                        0 => 0.50, // The globe fills more of its bounds than the open radio arcs.
+                        1 => 0.56,
+                        _ => 0.53,
+                    },
+                )
+                .text_color(fg),
+            )
     }
 }
 impl Settings {
@@ -501,7 +511,7 @@ impl Settings {
                 .placeholder(hint.to_string())
                 .masked(path == "/form/password");
             if path == "/payload" {
-                input = input.multi_line(true).rows(7)
+                input = input.multi_line(true).rows(5)
             }
             input.default_value(text)
         });
@@ -533,6 +543,12 @@ impl Settings {
                     }
                 } else if let Some(v) = s.data.pointer_mut(&key) {
                     *v = json!(text);
+                    if key == "/search" {
+                        s.scroll.set_offset(point(px(0.), px(0.)));
+                    }
+                    if matches!(key.as_str(), "/payload" | "/origin") {
+                        s.result.clear();
+                    }
                     if matches!(key.as_str(), "/form/start" | "/form/end") {
                         s.stop_playback()
                     }
@@ -575,7 +591,7 @@ impl Settings {
                     path == "/search" || path == "/form/rename" || path.starts_with("/d/fields/"),
                     |r| r.flex_1(),
                 )
-                .h(px(if multi { 180. } else { 36. }))
+                .h(px(if multi { 132. } else { 36. }))
                 .bg(if path == "/search" {
                     self.ui.group()
                 } else {

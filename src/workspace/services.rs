@@ -47,42 +47,6 @@ impl Settings {
         *on = json!(*on != true);
         self.save("services", v)
     }
-    pub(super) fn broker_info(&self) -> Div {
-        let u = &self.ui;
-        let b = &self.cfg["services"]["broker"];
-        let on = b["on"] == true;
-        row()
-            .my_2()
-            .child(
-                col()
-                    .flex_1()
-                    .child(bold(format!("mqtt://127.0.0.1:{}", b["port"])))
-                    .child(u.small(format!(
-                        "{}{}",
-                        if on {
-                            self.runtime["builtin"].as_str().unwrap_or("等待服务")
-                        } else {
-                            "已关闭，启用后才能收到消息"
-                        },
-                        if b["auth"] == true {
-                            " · 已开启认证"
-                        } else {
-                            ""
-                        }
-                    )))
-                    .when(b["lan"] == true, |r| {
-                        r.child(u.small(format!(
-                            "局域网设备请使用这台 Mac 的局域网 IP，端口 {}。",
-                            b["port"]
-                        )))
-                    }),
-            )
-            .when(!on, |r| {
-                r.child(u.button("启用内置服务器", |s, _, _| {
-                    s.toggle_service("broker", None)
-                }))
-            })
-    }
     pub(super) fn services(&self) -> Div {
         let u = &self.ui;
         let mut page = col()

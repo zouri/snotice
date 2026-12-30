@@ -125,6 +125,13 @@ fn check_content(d: &Value) -> Result<(), (String, String)> {
     Ok(())
 }
 
+fn form_row(label: &'static str, control: impl IntoElement) -> Div {
+    row()
+        .items_start()
+        .child(row().w(px(80.)).h(px(36.)).child(label))
+        .child(grow().child(control))
+}
+
 impl Settings {
     pub(super) fn edit(
         &mut self,
@@ -149,10 +156,18 @@ impl Settings {
         self.drafts.editor = Some(self.data["d"].clone());
         self.data["copy"] = json!(copy);
         for (path, hint) in [
-            ("/d/name", "例如：构建完成"),
+            (
+                "/d/name",
+                [
+                    "例如：构建完成",
+                    "例如：局域网消息",
+                    "例如：服务器负载",
+                    "例如：休息提醒",
+                ][kind(&self.data["d"])],
+            ),
             ("/d/body", ""),
             ("/d/cfg/title", "默认使用触发器名称"),
-            ("/d/cfg/line", "默认使用下方通知内容"),
+            ("/d/cfg/line", "默认使用通知内容"),
             ("/d/rule", "snotice/events"),
         ] {
             self.bind(path, hint, w, cx)
@@ -268,69 +283,75 @@ impl Settings {
         let u = &self.ui;
         let t = kind(d);
         if t == 0 {
-            return col()
-                .mt_3()
-                .text_color(u.quiet())
-                .child(format!(
-                    "POST · {}/api/hooks/{}",
-                    strv(&self.cfg["bind"]),
-                    d["id"].as_str().unwrap_or("创建后分配")
-                ))
-                .when(self.cfg["httpOn"] == false, |r| {
-                    r.child(row().mt_2().child("HTTP 服务已关闭").child(
-                        u.button("启用 HTTP 服务", |s, _, _| {
-                            s.toggle_service("http", None)
-                        }),
-                    ))
-                });
+            let address = match d["id"].as_str() {
+                Some(id) => format!("{}/api/hooks/{id}", strv(&self.cfg["bind"])),
+                None => "创建后生成".to_owned(),
+            };
+            return form_row(
+                "POST 地址",
+                row()
+                    .flex_wrap()
+                    .min_h(px(36.))
+                    .child(div().min_w_0().text_color(u.quiet()).child(address))
+                    .when(self.cfg["httpOn"] == false, |r| {
+                        r.child(
+                            row()
+                                .child(u.small("HTTP 服务已关闭").text_color(u.warning()))
+                                .child(u.button("启用服务", |s, _, _| {
+                                    s.toggle_service("http", None)
+                                })),
+                        )
+                    }),
+            );
         }
         if t == 3 {
-            return col().child(h3("全局快捷键")).child(
-                u.click(
-                    row()
-                        .justify_center()
-                        .border_1()
-                        .border_color(if self.recording { u.accent() } else { u.line() })
-                        .rounded_md()
-                        .h(px(36.))
-                        .w(px(168.))
-                        .child(bold(
-                            if self.recording {
-                                "请按下组合键"
-                            } else {
-                                strv(&d["shortcut"])
-                            }
-                            .to_owned(),
-                        )),
-                    |s, _, _| {
-                        s.recording = true;
-                        Ok(())
-                    },
-                )
-                .hover(|r| r.bg(u.hover()).border_color(u.accent()))
-                .on_mouse_down_out({
-                    let weak = self.ui.view.clone();
-                    move |_, _, cx| {
-                        let _ = weak.update(cx, |s, cx| {
-                            if s.recording {
-                                s.recording = false;
-                                cx.notify()
-                            }
-                        });
-                    }
-                }),
+            return form_row(
+                "组合键",
+                row().child(
+                    u.click(
+                        row()
+                            .justify_center()
+                            .border_1()
+                            .border_color(if self.recording { u.accent() } else { u.line() })
+                            .rounded_md()
+                            .h(px(36.))
+                            .w(px(168.))
+                            .bg(if self.recording { u.tint() } else { u.field() })
+                            .text_color(u.accent())
+                            .child(bold(
+                                if self.recording {
+                                    "请按下组合键"
+                                } else {
+                                    strv(&d["shortcut"])
+                                }
+                                .to_owned(),
+                            )),
+                        |s, _, _| {
+                            s.recording = true;
+                            Ok(())
+                        },
+                    )
+                    .hover(|r| r.bg(u.hover()).border_color(u.accent()))
+                    .on_mouse_down_out({
+                        let weak = self.ui.view.clone();
+                        move |_, _, cx| {
+                            let _ = weak.update(cx, |s, cx| {
+                                if s.recording {
+                                    s.recording = false;
+                                    cx.notify()
+                                }
+                            });
+                        }
+                    }),
+                ),
             );
         }
         let udp = t == 1;
         let builtin = !udp && d["builtin"] == true;
-        let mut form = col().child(h3(if udp {
-            "局域网组播"
-        } else {
-            "MQTT 服务器"
-        }));
+        let mut form = col().gap_2();
         if !udp {
-            let mut choice = row().gap_1();
-            for (v, label) in [(true, "内置服务器"), (false, "外部服务器")] {
+            let mut choice = row().gap_0().bg(u.group()).p(px(3.)).rounded_lg();
+            for (v, label) in [(true, "内置"), (false, "外部")] {
                 let choose = move |s: &mut Settings, _: &mut Window, _: &mut Cx| {
                     let d = &mut s.data["d"];
                     d["builtin"] = json!(v);
@@ -339,16 +360,46 @@ impl Settings {
                     }
                     Ok(())
                 };
-                choice = choice.child(if v == builtin {
-                    u.primary(label, choose).px(px(12.))
-                } else {
+                choice = choice.child(
                     u.button(label, choose)
-                });
+                        .w(px(76.))
+                        .h(px(30.))
+                        .when(v == builtin, |r| {
+                            r.bg(u.field()).font_weight(FontWeight::SEMIBOLD)
+                        })
+                        .when(v != builtin, |r| r.text_color(u.quiet())),
+                );
             }
-            form = form.child(choice.mb_2());
+            form = form.child(row().child(choice));
         }
         if builtin {
-            form = form.child(self.broker_info())
+            let broker = &self.cfg["services"]["broker"];
+            let on = broker["on"] == true;
+            let status = if on {
+                self.runtime["builtin"].as_str().unwrap_or("等待服务")
+            } else {
+                "已关闭"
+            };
+            form = form.child(
+                row()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(format!("mqtt://127.0.0.1:{}", broker["port"]))
+                    .child(u.small(status.to_owned()).text_color(if on {
+                        u.status_color(status)
+                    } else {
+                        u.warning()
+                    }))
+                    .when(broker["auth"] == true, |r| r.child(u.small("已启用认证")))
+                    .when(broker["lan"] == true, |r| {
+                        r.child(u.small("允许局域网连接"))
+                    })
+                    .when(!on, |r| {
+                        r.child(u.button("启用服务器", |s, _, _| {
+                            s.toggle_service("broker", None)
+                        }))
+                    }),
+            )
         } else {
             let (key, id, label) = if udp {
                 ("groups", "groupId", "组播地址")
@@ -363,59 +414,65 @@ impl Settings {
                 .iter()
                 .map(|a| (strv(&a["id"]).into(), strv(&a["name"]).into()))
                 .collect::<Vec<_>>();
-            let mut r = row();
-            if options.is_empty() {
-                r = r.child(grow().child(format!("尚未配置{label}")))
+            let add = move |s: &mut Settings, w: &mut Window, cx: &mut Cx| {
+                s.open_service(key, None, w, cx)
+            };
+            let action = format!("添加{label}");
+            let selector = if options.is_empty() {
+                row().child(u.button(action, add))
             } else {
-                r = r.child(
-                    u.select(
-                        d[id].as_str().unwrap_or("请选择"),
-                        options,
-                        move |s, k, _, _| {
-                            s.data["d"][id] = json!(k);
-                            Ok(())
-                        },
+                row()
+                    .child(
+                        u.select(
+                            d[id].as_str().unwrap_or("请选择"),
+                            options,
+                            move |s, k, _, _| {
+                                s.data["d"][id] = json!(k);
+                                Ok(())
+                            },
+                        )
+                        .flex_1()
+                        .min_w_0(),
                     )
-                    .flex_1()
-                    .min_w_0(),
-                )
-            }
+                    .child(u.tool("plus", action, add))
+            };
             form = form
-                .child(
-                    r.child(u.button(format!("＋ 添加{label}"), move |s, w, cx| {
-                        s.open_service(key, None, w, cx)
-                    })),
-                )
+                .child(selector)
                 .when(v["enabled"] == false, |r| {
-                    r.child(row().mt_2().child(u.small("关联服务已停用")).child(
-                        u.button("启用关联服务", move |s, _, _| {
-                            s.toggle_service(key, service_index)
-                        }),
-                    ))
+                    r.child(
+                        row()
+                            .child(u.small("已停用").text_color(u.warning()))
+                            .child(u.button("启用服务", move |s, _, _| {
+                                s.toggle_service(key, service_index)
+                            })),
+                    )
                 })
                 .when(!v.is_null(), |r| {
-                    r.child(
-                        u.small(if udp {
-                            format!(
-                                "{}　·　来源白名单：{}",
-                                strv(&v["address"]),
-                                strv(&v["rule"])
-                            )
-                        } else {
-                            strv(&v["address"]).to_owned()
-                        })
-                        .mt_2(),
-                    )
+                    r.child(u.small(if udp {
+                        format!("{}　·　允许来源：{}", strv(&v["address"]), strv(&v["rule"]))
+                    } else {
+                        strv(&v["address"]).to_owned()
+                    }))
                 });
         }
-        form.when(!udp, |r| r.child(self.labeled("订阅主题", "/d/rule")))
+        col()
+            .gap_3()
+            .child(form_row(if udp { "组播地址" } else { "服务器" }, form))
+            .when(!udp, |r| {
+                r.child(form_row(
+                    "订阅主题",
+                    col()
+                        .gap_1()
+                        .children(self.error_at("/d/rule"))
+                        .child(self.input("/d/rule").flex_none()),
+                ))
+            })
     }
     fn fields(&self, d: &Value) -> Div {
         let u = &self.ui;
         let fields = arr(&d["fields"]);
-        let compact = self.layout.compact;
         let open = !self.expanded.contains("fields-hidden");
-        let mut root = col().gap_2().pt_4().child(
+        let mut root = col().gap_2().pt_5().child(
             row()
                 .child(
                     u.click(
@@ -423,7 +480,7 @@ impl Settings {
                             .flex_1()
                             .child(u.arrow(open))
                             .child(section_title("输入参数"))
-                            .child(u.small(format!("{} 个字段", fields.len()))),
+                            .when(!open, |r| r.child(u.small(fields.len().to_string()))),
                         |s, _, _| {
                             s.toggle("fields-hidden".into());
                             Ok(())
@@ -455,31 +512,25 @@ impl Settings {
         if !open || fields.is_empty() {
             return root;
         }
-        if !compact {
-            root = root.child(
-                row()
-                    .gap_2()
-                    .child(grow().child(u.small("字段名")))
-                    .child(u.small("类型").w(px(86.)))
-                    .child(grow().child(u.small("示例值")))
-                    .child(grow().child(u.small("默认值")))
-                    .child(div().w(px(102.))),
-            );
-        }
+        let defaults = fields.iter().any(|f| f[2] != true);
+        root = root.child(
+            row()
+                .gap_2()
+                .child(grow().child(u.small("字段名")))
+                .child(u.small("类型").w(px(86.)))
+                .child(grow().child(u.small("示例值")))
+                .when(defaults, |r| r.child(grow().child(u.small("默认值"))))
+                .child(div().w(px(102.))),
+        );
         for (i, f) in fields.iter().enumerate() {
             let field = |n: usize| self.input(&format!("/d/fields/{i}/{n}"));
             let required = f[2] == true;
-            let mut block = col()
-                .gap_2()
-                .when(compact, |r| r.py_2().border_b_1().border_color(u.line()));
+            let mut block = col().gap_2();
             for n in [0, 1, 4] {
                 block = block.children(self.error_at(&format!("/d/fields/{i}/{n}")));
             }
-            let mut top = row()
+            let top = row()
                 .gap_2()
-                .when(compact, |r| {
-                    r.child(u.small(format!("字段 {}", i + 1)).w(px(52.)))
-                })
                 .child(field(0))
                 .child(
                     u.select(
@@ -495,19 +546,11 @@ impl Settings {
                         },
                     )
                     .w(px(86.)),
-                );
-            let values = |r: Div| {
-                r.child(field(1)).when(!required, |r| {
-                    r.when(compact, |r| r.child(u.small("默认值")))
-                        .child(field(4))
+                )
+                .child(field(1))
+                .when(defaults, |r| {
+                    r.child(if required { grow() } else { field(4) })
                 })
-            };
-            if !compact {
-                top = values(top).when(required, |r| {
-                    r.child(grow().child(u.small("不适用").px_2()))
-                });
-            }
-            top = top
                 .child(
                     u.click(
                         row()
@@ -548,11 +591,7 @@ impl Settings {
                     s.bind_fields(w, cx);
                     Ok(())
                 }));
-            block = block.child(top);
-            if compact {
-                block = block.child(values(row().gap_2().child(u.small("示例值").w(px(52.)))))
-            }
-            root = root.child(block);
+            root = root.child(block.child(top));
         }
         root
     }
@@ -560,12 +599,12 @@ impl Settings {
         let d = &self.data["d"];
         let u = &self.ui;
         let mut chips = row().gap_1().flex_wrap();
-        let fields = arr(&d["fields"]);
+        let fields = arr(&d["fields"])
+            .iter()
+            .filter(|f| !strv(&f[0]).is_empty())
+            .collect::<Vec<_>>();
         let all = self.expanded.contains("all-variables");
         for f in fields.iter().take(if all { fields.len() } else { 6 }) {
-            if strv(&f[0]).is_empty() {
-                continue;
-            }
             let tag = format!("{{{}}}", strv(&f[0]));
             chips = chips.child(
                 u.button(tag.clone(), move |s, w, cx| {
@@ -577,7 +616,7 @@ impl Settings {
                     s.data["d"]["body"] = json!(text);
                     Ok(())
                 })
-                .bg(u.field())
+                .bg(u.group())
                 .max_w(px(250.))
                 .truncate()
                 .h(px(28.)),
@@ -585,27 +624,23 @@ impl Settings {
         }
         col()
             .gap_2()
-            .child(
-                row()
-                    .child(section_title("通知内容"))
-                    .when(kind(d) != 3, |r| {
-                        r.child(u.small("标题和弹幕也可使用 {字段名}"))
-                    }),
-            )
+            .child(section_title("通知内容"))
             .children(self.error_at("/d/body"))
             .child(self.input("/d/body").flex_none())
-            .child(chips.when(fields.len() > 6, |r| {
-                r.child(
-                    u.button(
-                        if all { "收起变量" } else { "全部变量" },
-                        |s, _, _| {
-                            s.toggle("all-variables".into());
-                            Ok(())
-                        },
+            .when(!fields.is_empty(), |r| {
+                r.child(chips.when(fields.len() > 6, |r| {
+                    r.child(
+                        u.button(
+                            if all { "收起变量" } else { "全部变量" },
+                            |s, _, _| {
+                                s.toggle("all-variables".into());
+                                Ok(())
+                            },
+                        )
+                        .h(px(28.)),
                     )
-                    .h(px(28.)),
-                )
-            }))
+                }))
+            })
     }
     fn choose(&mut self, n: usize, w: &mut Window, cx: &mut Cx) -> Done {
         let fx = self.data["d"]["fx"].as_array_mut().unwrap();
@@ -655,149 +690,125 @@ impl Settings {
         let enabled = d["enabled"] == true;
         let fx = arr(&d["fx"]);
         let title = if self.data["copy"] == true {
-            "复制为新触发器".into()
+            format!("复制 {}", SOURCE_TITLES[t])
+        } else if i.is_some() {
+            format!("编辑 {}", SOURCE_TITLES[t])
         } else {
-            format!(
-                "{} {} 触发器",
-                if i.is_some() { "编辑" } else { "新建" },
-                SOURCES[t]
-            )
+            SOURCE_TITLES[t].to_owned()
         };
         let mut page = col()
-            .child(self.mark(
-                "基本信息",
-                row().child(h2(title)).child(u.button(
-                    format!("我的触发器 ({})", arr(&self.cfg["hooks"]).len()),
-                    back,
-                )),
-            ))
-            .child(
-                row()
-                    .mt_5()
-                    .mb_3()
-                    .child(grow().child(section_title("触发器名称")))
-                    .child("启用")
-                    .child(u.switch(enabled, move |s, _, _| {
-                        s.data["d"]["enabled"] = json!(!enabled);
-                        Ok(())
-                    })),
-            )
-            .children(self.error_at("/d/name"))
-            .child(self.input("/d/name").flex_none())
-            .children(self.error_at("/d/source"))
-            .child(self.source_form(d))
-            .when(t != 3, |r| r.child(self.mark("输入参数", self.fields(d))))
-            .child(self.mark("通知内容", self.body_form().pt_4()))
             .child(
                 self.mark(
-                    "通知效果",
+                    "基本信息",
                     row()
-                        .pt_5()
-                        .mb_3()
-                        .child(section_title("通知效果"))
-                        .child(u.small("可多选，同时触发")),
+                        .mb_4()
+                        .child(u.symbol(t, 36.).rounded_full())
+                        .child(h2(title))
+                        .child("启用")
+                        .child(u.switch(enabled, move |s, _, _| {
+                            s.data["d"]["enabled"] = json!(!enabled);
+                            Ok(())
+                        })),
                 ),
-            );
-        let mut choices = col().gap_2();
-        let columns = if self.layout.compact { 3 } else { 6 };
-        for (group, labels) in EFFECTS.chunks(columns).enumerate() {
-            let mut line = row().gap_2();
+            )
+            .child(form_row(
+                "名称",
+                col()
+                    .gap_1()
+                    .children(self.error_at("/d/name"))
+                    .child(self.input("/d/name").flex_none()),
+            ))
+            .children(self.error_at("/d/source"))
+            .child(self.source_form(d).mt_3())
+            .when(t != 3, |r| r.child(self.mark("输入参数", self.fields(d))))
+            .child(self.mark("通知内容", self.body_form().pt_5()))
+            .child(self.mark("通知效果", section_title("通知效果").pt_5().mb_2()))
+            .children(self.error_at("/d/effects"));
+        for (group, labels) in EFFECTS.chunks(3).enumerate() {
+            let mut line = row().gap_3().mb_2();
             for (index, &label) in labels.iter().enumerate() {
-                let n = group * columns + index;
+                let n = group * 3 + index;
                 let on = fx.contains(&json!(n));
-                let hover = u.hover();
-                let compact = self.layout.compact;
+                let ink = if on { u.accent() } else { u.quiet() };
                 line = line.child(
                     u.click(
-                        (if compact {
-                            row().gap_1().px_2().h(px(42.))
-                        } else {
-                            col()
-                                .relative()
-                                .items_center()
-                                .justify_center()
-                                .h(px(76.))
-                                .gap_1()
-                        })
-                        .flex_1()
-                        .min_w_0()
-                        .border_1()
-                        .rounded(px(7.))
-                        .bg(if on { u.tint() } else { u.group() })
-                        .border_color(if on { rgb(0x3984ef) } else { u.group() })
-                        .when(on, |r| r.text_color(u.accent()))
-                        .child(
-                            icon(format!("effect{n}"), if compact { 18. } else { 22. })
-                                .text_color(if on { u.accent() } else { u.fg() }),
-                        )
-                        .child(div().when(compact, |r| r.flex_1()).child(label))
-                        .child(
-                            row()
-                                .when(!compact, |r| r.absolute().right_2().top_2())
-                                .size(px(15.))
-                                .justify_center()
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(u.line())
-                                .when(on, |r| {
-                                    r.bg(u.selected())
-                                        .text_color(white())
-                                        .child(icon("check", 13.))
-                                }),
-                        ),
+                        row()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(40.))
+                            .px_3()
+                            .gap_2()
+                            .rounded_lg()
+                            .bg(if on { u.tint() } else { u.group() })
+                            .child(icon(format!("effect{n}"), 18.).text_color(ink))
+                            .child(
+                                grow()
+                                    .text_color(if on { u.accent() } else { u.fg() })
+                                    .child(label),
+                            )
+                            .child(
+                                row()
+                                    .size(px(16.))
+                                    .rounded(px(5.))
+                                    .border_1()
+                                    .justify_center()
+                                    .border_color(if on { u.selected() } else { u.quiet() })
+                                    .when(on, |r| r.bg(u.selected()).child(icon("check", 13.))),
+                            ),
                         move |s, w, cx| s.choose(n, w, cx),
                     )
-                    .when(!on, |r| {
-                        r.hover(move |r| r.bg(hover).border_color(u.accent()))
-                    })
-                    .when(on, |r| r.hover(|r| r.border_color(u.accent()))),
+                    .hover(|r| r.bg(u.hover())),
                 );
             }
-            choices = choices.child(line);
+            page = page.child(line);
         }
-        page = page
-            .children(self.error_at("/d/effects"))
-            .child(choices.mb_3());
         let msg = sample(d);
         for n in fx.iter().filter_map(Value::as_u64).map(|n| n as usize) {
             let key = format!("fx{n}");
             let open = self.expanded.contains(&key);
-            let mut panel = u.panel().my_1().child(
-                row()
-                    .child(
-                        u.click(
-                            row()
-                                .flex_1()
-                                .min_w_0()
-                                .child(u.arrow(open))
-                                .child(bold(EFFECTS[n]))
-                                .child(u.small(self.effect_info(n)).truncate().flex_1()),
-                            move |s, w, cx| {
-                                s.start = Instant::now();
-                                let was_open = s.expanded.contains(&key);
-                                let shifts = (0..n).any(|i| s.expanded.contains(&format!("fx{i}")));
-                                s.expanded.retain(|k| !k.starts_with("fx"));
-                                if !was_open {
-                                    s.expanded.insert(key.clone());
-                                    if shifts {
-                                        s.jump(EFFECTS[n], w, cx);
+            let mut panel = col()
+                .mt_2()
+                .py_3()
+                .border_t_1()
+                .border_color(u.line())
+                .child(
+                    row()
+                        .child(
+                            u.click(
+                                row()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(u.arrow(open))
+                                    .child(bold(EFFECTS[n]))
+                                    .when(!open, |r| {
+                                        r.child(u.small(self.effect_info(n)).truncate().flex_1())
+                                    }),
+                                move |s, w, cx| {
+                                    s.start = Instant::now();
+                                    let was_open = s.expanded.contains(&key);
+                                    let shifts =
+                                        (0..n).any(|i| s.expanded.contains(&format!("fx{i}")));
+                                    s.expanded.retain(|k| !k.starts_with("fx"));
+                                    if !was_open {
+                                        s.expanded.insert(key.clone());
+                                        if shifts {
+                                            s.jump(EFFECTS[n], w, cx);
+                                        }
                                     }
-                                }
-                                Ok(())
-                            },
+                                    Ok(())
+                                },
+                            )
+                            .id(("effect-header", n))
+                            .rounded_md()
+                            .hover(|r| r.bg(u.tint())),
                         )
-                        .id(("effect-header", n))
-                        .rounded_md()
-                        .hover(|r| r.bg(u.tint())),
-                    )
-                    .child(
-                        u.button(
-                            if n == 4 { "试听" } else { "单独预览" },
-                            move |s, _, _| s.play_sample(Some(n)),
-                        )
-                        .bg(u.bg()),
-                    ),
-            );
+                        .child(
+                            u.button(if n == 4 { "试听" } else { "预览" }, move |s, _, _| {
+                                s.play_sample(Some(n))
+                            })
+                            .bg(u.group()),
+                        ),
+                );
             if open {
                 panel = panel.child(self.effect(n, &msg)).when(n == 5, |r| {
                     r.child(
@@ -837,7 +848,7 @@ impl Settings {
         u.panel()
             .gap_2()
             .child(section_title("效果预览"))
-            .child(u.small(effects(d)))
+            .when(!self.layout.split, |r| r.child(u.small(effects(d))))
             .child(bold(msg[0].clone()))
             .child(msg[1].clone())
             .when(arr(&d["fx"]).contains(&json!(3)), |r| {

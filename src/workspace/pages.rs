@@ -21,6 +21,27 @@ fn payload(d: &Value) -> String {
     }
     serde_json::to_string_pretty(&obj).unwrap()
 }
+fn http_address(cfg: &Value, d: &Value) -> String {
+    let bind = strv(&cfg["bind"]);
+    let bind = if let Some(port) = bind.strip_prefix("0.0.0.0:") {
+        format!("127.0.0.1:{port}")
+    } else if let Some(port) = bind.strip_prefix("[::]:") {
+        format!("[::1]:{port}")
+    } else {
+        bind.to_owned()
+    };
+    format!("http://{bind}/api/hooks/{}", strv(&d["id"]))
+}
+
+fn curl_example(address: &str, body: &str) -> String {
+    let quote = |s: &str| s.replace('\'', r"'\''");
+    format!(
+        "curl '{}' -H 'Content-Type: application/json' -d '{}'",
+        quote(address),
+        quote(body)
+    )
+}
+
 fn copy(text: String) -> impl Fn(&mut Settings, &mut Window, &mut Cx) -> Done {
     move |s, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -169,7 +190,7 @@ impl Settings {
         let u = &self.ui;
         let mut sources = opts(&[("", "全部来源")]);
         sources.extend(
-            SOURCES
+            (if logs { SOURCES } else { SOURCE_TITLES })
                 .iter()
                 .enumerate()
                 .map(|(i, v)| (i.to_string(), v.to_string())),
@@ -180,7 +201,10 @@ impl Settings {
             .gap_2()
             .when(!logs, |r| r.child(self.input("/search")))
             .child(
-                u.select(strv(&self.data["source"]), sources, |s, k, _, _| {
+                u.select(strv(&self.data["source"]), sources, move |s, k, _, _| {
+                    if !logs {
+                        s.scroll.set_offset(point(px(0.), px(0.)));
+                    }
                     s.data["source"] = json!(k);
                     Ok(())
                 })
@@ -196,7 +220,10 @@ impl Settings {
                     } else {
                         opts(&[("", "全部状态"), ("yes", "已启用"), ("no", "已停用")])
                     },
-                    |s, k, _, _| {
+                    move |s, k, _, _| {
+                        if !logs {
+                            s.scroll.set_offset(point(px(0.), px(0.)));
+                        }
                         s.data["filter"] = json!(k);
                         Ok(())
                     },
@@ -253,192 +280,237 @@ impl Settings {
             ""
         }
     }
-    fn tag(&self, d: &Value) -> Div {
-        let name = strv(&self.linked(d)["name"]);
-        let text = match kind(d) {
-            3 => format!("快捷键 · {}", strv(&d["shortcut"])),
-            2 if d["builtin"] == true => "内置 MQTT".into(),
-            2 => format!("MQTT · {name}"),
-            1 => format!("组播 · {name}"),
-            _ => "HTTP".into(),
-        };
-        self.ui
-            .small(text)
-            .text_color(self.ui.accent())
-            .bg(self.ui.tint())
-            .rounded(px(4.))
-            .px(px(7.))
-            .max_w(px(200.))
-            .truncate()
-    }
     fn enable(&mut self, i: usize) -> Done {
         let mut hooks = self.cfg["hooks"].clone();
         hooks[i]["enabled"] = json!(hooks[i]["enabled"] != true);
         self.save("hooks", hooks)
     }
+    pub(super) fn list_header(&self) -> Div {
+        let u = &self.ui;
+        let hooks = arr(&self.cfg["hooks"]);
+        let padding = px(self.layout.padding);
+        let mut title = row().gap_2().child(h2("触发器").flex_none());
+        if !hooks.is_empty() {
+            let enabled = hooks.iter().filter(|d| d["enabled"] == true).count();
+            title = title
+                .child(u.small(format!("{enabled} / {} 已启用", hooks.len())))
+                .child(grow())
+                .when(self.cfg["showNotifications"] != false, |r| {
+                    r.child(
+                        u.tool("pause0", "暂停接收", |s, _, _| {
+                            s.save("showNotifications", json!(false))
+                        })
+                        .bg(u.group()),
+                    )
+                })
+                .child(u.add_trigger());
+        }
+        col()
+            .px(padding)
+            .pt(padding)
+            .child(title)
+            .when(!hooks.is_empty(), |r| {
+                r.child(self.filters(false))
+                    .border_b_1()
+                    .border_color(u.color(0xe5e9ef, 0x3b4048))
+            })
+    }
+
     pub(super) fn list(&self) -> Div {
         let u = &self.ui;
         let hooks = arr(&self.cfg["hooks"]);
-        let paused = self.cfg["showNotifications"] == false;
-        let mut page = col()
-            .child(
-                row()
-                    .child(h2("触发器"))
-                    .when(!paused, |r| {
-                        r.child(
-                            u.tool("pause0", "暂停接收", |s, _, _| {
-                                s.save("showNotifications", json!(false))
-                            })
-                            .bg(u.group())
-                            .text_color(u.accent()),
-                        )
-                    })
-                    .child(u.add_trigger()),
-            )
-            .child(
-                u.small(format!(
-                    "{} 个触发器 · {} 个已启用",
-                    hooks.len(),
-                    hooks.iter().filter(|v| v["enabled"] == true).count(),
-                ))
-                .mt_2(),
-            )
-            .child(self.filters(false));
-        let search = strv(&self.data["search"]).to_lowercase();
-        let mut count = 0;
+        if hooks.is_empty() {
+            return col()
+                .items_center()
+                .pt(px(88.))
+                .gap_4()
+                .child(icon("nav0", 36.).text_color(u.quiet()))
+                .child(section_title("还没有触发器"))
+                .child(u.primary("新建触发器", |s, w, cx| {
+                    s.navigate(Page::Pick, w, cx);
+                    Ok(())
+                }));
+        }
+        let search = strv(&self.data["search"]).trim().to_lowercase();
+        let mut page = col();
+        let mut empty = true;
         for (i, d) in hooks.iter().enumerate() {
             let enabled = d["enabled"] == true;
             let t = kind(d);
-            if !self.matches(t, enabled) || !strv(&d["name"]).to_lowercase().contains(&search) {
+            if !self.matches(t, enabled) {
                 continue;
             }
-            let last = arr(&self.logs)
-                .iter()
-                .find(|v| v["hook"] == d["id"])
-                .map(|v| format!("最近请求 {}", strv(&v["time"])))
-                .unwrap_or_else(|| "暂无调用".into());
-            let warning = self.status_error(d);
-            let mut meta = vec![];
-            meta.push(effects(d));
-            if t != 3 && !arr(&d["fields"]).is_empty() {
-                meta.push(format!("{} 个字段", arr(&d["fields"]).len()))
+            let source = source_label(d, self.linked(d));
+            let name = strv(&d["name"]);
+            if !search.is_empty()
+                && !name.to_lowercase().contains(&search)
+                && !source.to_lowercase().contains(&search)
+            {
+                continue;
             }
-            meta.push(last);
-            let detail = move |s: &mut Self, w: &mut Window, cx: &mut Cx| {
-                s.navigate(Page::Detail(i), w, cx);
-                Ok(())
-            };
+            let last = arr(&self.logs).iter().find(|v| v["hook"] == d["id"]);
+            let warning = self.status_error(d);
             let hover = u.hover();
+            let mut fx = row().gap_2();
+            for n in arr(&d["fx"])
+                .iter()
+                .filter_map(Value::as_u64)
+                .map(|n| n as usize)
+            {
+                if EFFECTS.get(n).is_some() {
+                    fx = fx.child(icon(format!("effect{n}"), 16.).text_color(u.quiet()));
+                }
+            }
+            let summary = effects(d);
+            let full_name = name.to_owned();
+            let subtitle = source.clone();
+            let info = col()
+                .flex_1()
+                .gap_1()
+                .child(
+                    row()
+                        .gap_2()
+                        .child(
+                            section_title(name.to_owned())
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .when(!enabled, |r| r.text_color(u.quiet()))
+                                .id(("trigger-name", i))
+                                .tooltip(move |w, cx| Tooltip::new(full_name.clone()).build(w, cx)),
+                        )
+                        .when(enabled && !warning.is_empty(), |r| {
+                            r.child(
+                                u.small(warning.to_owned())
+                                    .flex_none()
+                                    .max_w(px(130.))
+                                    .truncate()
+                                    .text_color(u.status_color(warning))
+                                    .id(("trigger-warning", i))
+                                    .tooltip({
+                                        let message = warning.to_owned();
+                                        move |w, cx| Tooltip::new(message.clone()).build(w, cx)
+                                    }),
+                            )
+                        })
+                        .when_some(last, |r, log| {
+                            r.child(
+                                row()
+                                    .gap_1()
+                                    .child(icon("clock", 14.).text_color(u.quiet()))
+                                    .child(u.small(strv(&log["time"]).to_owned()))
+                                    .id(("last-call", i))
+                                    .tooltip(|w, cx| Tooltip::new("最近调用").build(w, cx)),
+                            )
+                        }),
+                )
+                .child(
+                    row()
+                        .child(
+                            u.small(source)
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .id(("trigger-source", i))
+                                .tooltip(move |w, cx| Tooltip::new(subtitle.clone()).build(w, cx)),
+                        )
+                        .child(
+                            fx.id(("trigger-effects", i))
+                                .tooltip(move |w, cx| Tooltip::new(summary.clone()).build(w, cx)),
+                        ),
+                );
             page = page.child(
                 row()
                     .id(("hook", i))
-                    .mx(-px(12.))
-                    .my(px(2.))
-                    .py(px(14.))
-                    .px_3()
+                    .relative()
+                    .gap_2()
+                    .mx(-px(10.))
+                    .px(px(10.))
                     .rounded_lg()
                     .hover(move |r| r.bg(hover))
+                    .when(!empty, |r| {
+                        r.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(px(62.))
+                                .right(px(10.))
+                                .h(px(1.))
+                                .bg(u.color(0xe5e9ef, 0x3b4048)),
+                        )
+                    })
                     .child(
                         u.click(
-                            row().flex_1().min_w_0().child(u.symbol(t, 44.)).child(
-                                col()
-                                    .flex_1()
-                                    .gap(px(6.))
-                                    .child(
-                                        row()
-                                            .flex_wrap()
-                                            .child(
-                                                bold(strv(&d["name"]).to_owned())
-                                                    .text_size(px(16.)),
-                                            )
-                                            .when(!enabled, |r| r.child(u.small("已停用")))
-                                            .when(enabled && !warning.is_empty(), |r| {
-                                                r.child(
-                                                    u.small(warning.to_owned())
-                                                        .text_color(u.status_color(warning)),
-                                                )
-                                            }),
-                                    )
-                                    .child(
-                                        row()
-                                            .gap_2()
-                                            .flex_wrap()
-                                            .child(self.tag(d))
-                                            .child(u.small(meta.join(" · "))),
-                                    ),
-                            ),
-                            detail,
+                            row()
+                                .h(px(76.))
+                                .flex_1()
+                                .min_w_0()
+                                .pr_3()
+                                .child(u.symbol(t, 40.).rounded_full())
+                                .child(info),
+                            move |s, w, cx| {
+                                s.navigate(Page::Detail(i), w, cx);
+                                Ok(())
+                            },
                         ),
                     )
                     .child(u.switch(enabled, move |s, _, _| s.enable(i)))
                     .child(u.tool("edit", "编辑", move |s, w, cx| {
                         s.edit(Some(i), 0, None, false, w, cx)
                     }))
-                    .child(u.tool("test", "接入与测试", detail)),
+                    .child(u.tool("test", "模拟触发", move |s, w, cx| {
+                        s.navigate(Page::Detail(i), w, cx);
+                        s.jump("模拟触发", w, cx);
+                        Ok(())
+                    })),
             );
-            count += 1;
+            empty = false;
         }
-        page.when(count == 0, |r| {
-            r.child(u.empty(if hooks.is_empty() {
-                "还没有触发器"
-            } else {
-                "没有匹配的触发器"
-            }))
-            .child(row().justify_center().child(if hooks.is_empty() {
-                u.primary("新建触发器", |s, w, cx| {
-                    s.navigate(Page::Pick, w, cx);
-                    Ok(())
-                })
-            } else {
-                u.button("清除筛选", |s, w, cx| {
-                    s.data["source"] = json!("");
-                    s.data["filter"] = json!("");
-                    s.reset_input("/search", String::new(), w, cx);
-                    Ok(())
-                })
-            }))
+        page.when(empty, |r| {
+            r.child(u.empty("没有匹配的触发器"))
+                .child(
+                    row()
+                        .justify_center()
+                        .child(u.button("清除筛选", |s, w, cx| {
+                            s.data["source"] = json!("");
+                            s.data["filter"] = json!("");
+                            s.reset_input("/search", String::new(), w, cx);
+                            Ok(())
+                        })),
+                )
         })
     }
     pub(super) fn pick(&self) -> Div {
         let u = &self.ui;
         let mut page = col()
+            .max_w(px(720.))
             .child(u.back_button())
-            .child(h2("新建触发器"))
-            .child(h3("选择触发来源"));
-        let descriptions = [
-            "外部应用通过专属地址发送 POST 请求",
-            "接收局域网设备发到指定组播地址的 UDP 消息",
-            "使用内置或外部 MQTT 服务器，订阅消息主题",
-            "在任意应用中按下全局快捷键，触发本机通知",
-        ];
-        for (t, name) in SOURCES.iter().enumerate() {
-            let (state, service) = source_choice(&self.cfg, t);
+            .child(h2("新建触发器").mb(px(16.)));
+        for (t, name) in SOURCE_TITLES.into_iter().enumerate() {
+            let (notice, service) = source_choice(&self.cfg, t);
             let hover = u.hover();
+            let pressed = u.tint();
+            if t > 0 {
+                page = page.child(div().ml(px(56.)).h(px(1.)).bg(u.color(0xe5e9ef, 0x3b4048)));
+            }
             page = page.child(
                 u.click(
                     row()
-                        .mb_3()
-                        .bg(u.group())
+                        .mx(-px(12.))
+                        .px(px(12.))
+                        .h(px(76.))
+                        .gap(px(16.))
                         .rounded_lg()
-                        .p(px(18.))
-                        .child(u.symbol(t, 44.))
-                        .child(
-                            col()
-                                .flex_1()
-                                .gap_1()
-                                .child(row().flex_wrap().child(bold(*name)).child(
-                                    u.small(state).text_color(if state == "可直接使用" {
-                                        u.ok()
-                                    } else {
-                                        u.quiet()
-                                    }),
-                                ))
-                                .child(div().text_color(u.quiet()).child(descriptions[t])),
-                        )
+                        .child(u.symbol(t, 40.).rounded_full())
+                        .child(section_title(name).flex_1())
+                        .when_some(notice, |r, text| {
+                            r.child(u.small(text).text_color(u.warning()))
+                        })
                         .child(u.arrow(false)),
                     move |s, w, cx| s.edit(None, t, service, false, w, cx),
                 )
-                .hover(move |r| r.bg(hover)),
+                .hover(move |r| r.bg(hover))
+                .active(move |r| r.bg(pressed)),
             );
         }
         page
@@ -583,314 +655,347 @@ impl Settings {
         let t = kind(d);
         let enabled = d["enabled"] == true;
         let warning = self.status_error(d);
-        let active = enabled && self.cfg["showNotifications"] != false && warning.is_empty();
-        let mut page = col()
-            .child(self.mark("接入信息", div().child(u.back_button())))
+        let paused = self.cfg["showNotifications"] == false;
+        let state = trigger_state(enabled, paused, warning);
+        let color = if !enabled || (paused && warning.is_empty()) {
+            u.quiet()
+        } else if warning.is_empty() {
+            u.ok()
+        } else {
+            u.status_color(warning)
+        };
+        let header = row()
+            .child(u.symbol(t, 40.).rounded_full())
             .child(
-                row()
-                    .flex_wrap()
+                col()
+                    .flex_1()
+                    .gap_1()
                     .child(h2(strv(&d["name"]).to_owned()))
-                    .child(self.tag(d))
-                    .child(
-                        div()
-                            .text_color(if active {
-                                u.ok()
-                            } else if enabled {
-                                u.status_color(warning)
-                            } else {
-                                u.quiet()
-                            })
-                            .child(
-                                trigger_state(
-                                    enabled,
-                                    self.cfg["showNotifications"] == false,
-                                    warning,
-                                )
-                                .to_owned(),
-                            ),
-                    )
-                    .child(
-                        u.button(if enabled { "停用" } else { "启用" }, move |s, _, _| {
-                            s.enable(i)
-                        }),
-                    )
-                    .child(u.button("编辑", move |s, w, cx| {
-                        s.edit(Some(i), 0, None, false, w, cx)
-                    })),
-            )
-            .child(div().my_3().text_color(u.quiet()).child(format!(
-                "{}　·　{}",
-                effects(d),
-                strv(&d["body"])
-            )));
-        if t != 3 {
-            let builtin = t == 2 && d["builtin"] == true;
-            let b = &self.cfg["services"]["broker"];
-            let (label, address) = if t == 0 {
-                (
-                    "调用地址",
-                    format!(
-                        "http://{}/api/hooks/{}",
-                        strv(&self.cfg["bind"])
-                            .replace("0.0.0.0:", "127.0.0.1:")
-                            .replace("[::]:", "[::1]:"),
-                        strv(&d["id"])
-                    ),
-                )
-            } else if builtin {
-                (
-                    "内置服务器 · 本机地址",
-                    format!("mqtt://127.0.0.1:{}", b["port"]),
-                )
-            } else {
-                (
-                    if t == 1 {
-                        "组播地址"
-                    } else {
-                        "外部 Broker 地址"
-                    },
-                    strv(&self.linked(d)["address"]).to_owned(),
-                )
-            };
-            let example = payload(d);
-            let cmd = if t == 0 {
-                format!(
-                    "curl {address} -H 'Content-Type: application/json' -d '{}'",
-                    example.replace('\'', r"'\''")
-                )
-            } else {
-                example.clone()
-            };
-            page = page
-                .child(
-                    row()
-                        .my_3()
-                        .child(grow().child(bold(label)))
-                        .child(u.button("复制地址", copy(address.clone()))),
-                )
-                .child(
-                    u.panel()
-                        .font_family("Menlo")
-                        .child(format!("{}{address}", if t == 0 { "POST  " } else { "" })),
-                );
-            if builtin {
-                page = page.child(self.broker_info())
-            }
-            if t != 0 {
-                page = page
-                    .child(h3(if t == 1 {
-                        "允许的来源"
-                    } else {
-                        "订阅主题"
-                    }))
-                    .child(
-                        u.panel().child(
-                            strv(if t == 1 {
-                                &self.linked(d)["rule"]
-                            } else {
-                                &d["rule"]
-                            })
-                            .to_owned(),
-                        ),
-                    )
-            }
-            page = page.child(h3(if t == 0 {
-                "请求字段 · application/json"
-            } else {
-                "消息字段 · JSON"
-            }));
-            if arr(&d["fields"]).is_empty() {
-                page = page.child("无入参，发送空对象即可。")
-            }
-            for f in arr(&d["fields"]) {
-                let required = f[2] == true;
-                let ty = match strv(&f[3]) {
-                    "number" => "数字",
-                    "boolean" => "布尔值",
-                    _ => "文本",
-                };
-                let fallback = if !required && !strv(&f[4]).is_empty() {
-                    format!(" · 默认 {}", strv(&f[4]))
-                } else {
-                    String::new()
-                };
-                page = page.child(
-                    row()
-                        .py_3()
-                        .child(grow().font_family("Menlo").child(strv(&f[0]).to_owned()))
-                        .child(grow().text_color(u.quiet()).child(format!(
-                            "{} · {ty}{fallback}",
-                            if required { "必填" } else { "可选" }
-                        )))
-                        .child(grow().child(strv(&f[1]).to_owned())),
-                );
-            }
-            page = page
-                .child(
-                    row()
-                        .my_3()
-                        .child(grow().child(bold("请求示例")))
-                        .child(u.button(
-                            if t == 0 {
-                                "复制 cURL"
-                            } else {
-                                "复制消息体"
-                            },
-                            copy(cmd),
-                        )),
-                )
-                .child(u.panel().mb_4().font_family("Menlo").child(example));
-        }
-        for (id, title) in [("simulate", "模拟触发"), ("recent", "调用记录")] {
-            let open = self.expanded.contains(id);
-            let mut panel = u.panel().my_1().child(
-                u.click(
-                    row().rounded_md().child(u.arrow(open)).child(bold(title)),
-                    move |s, _, _| {
-                        s.toggle(id.into());
-                        Ok(())
-                    },
-                )
-                .hover(|r| r.bg(u.tint())),
-            );
-            if open && id == "recent" {
-                panel = panel.child(self.records(Some(&d["id"])))
-            } else if open {
-                if matches!(t, 1 | 2) {
-                    panel = panel.child(self.labeled(
-                        if t == 1 {
-                            "发送方 IPv4 地址"
-                        } else {
-                            "发布主题"
-                        },
-                        "/origin",
-                    ))
-                }
-                if t != 3 {
-                    panel = panel
-                        .child(
-                            row()
-                                .my_3()
-                                .child(grow().child(bold(
-                                    [
-                                        "POST 请求体 · JSON",
-                                        "UDP 数据报 · JSON",
-                                        "MQTT 消息体 · JSON",
-                                    ][t],
-                                )))
-                                .child(
-                                    u.button("错误示例", |s, w, cx| {
-                                        s.reset_input(
-                                            "/payload",
-                                            r#"{"unexpected": true}"#.into(),
-                                            w,
-                                            cx,
-                                        );
-                                        Ok(())
-                                    })
-                                    .bg(u.bg()),
-                                )
-                                .child(
-                                    u.button("恢复示例", move |s, w, cx| {
-                                        s.reset_input(
-                                            "/payload",
-                                            payload(&s.cfg["hooks"][i]),
-                                            w,
-                                            cx,
-                                        );
-                                        s.result.clear();
-                                        Ok(())
-                                    })
-                                    .bg(u.bg()),
-                                ),
-                        )
-                        .child(self.input("/payload").flex_none());
-                }
-                panel = panel
                     .child(
                         row()
-                            .mt_3()
-                            .child(u.primary(
-                                if self.testing.is_some() {
-                                    "正在测试…"
-                                } else {
-                                    [
-                                        "模拟 POST",
-                                        "模拟接收组播",
-                                        "模拟发布消息",
-                                        "模拟按下快捷键",
-                                    ][t]
-                                },
-                                move |s, _, cx| {
-                                    if s.testing.is_some() {
-                                        return Ok(());
-                                    }
-                                    let origin = strv(&s.data["origin"]).trim();
-                                    let request = json!([
-                                        "test",
-                                        s.cfg["hooks"][i]["id"],
-                                        s.data["payload"],
-                                        if origin.is_empty() {
-                                            "127.0.0.1"
-                                        } else {
-                                            origin
-                                        }
-                                    ]);
-                                    s.run_test(request, cx);
-                                    Ok(())
-                                },
-                            ))
-                            .child(grow().child(u.small(if t == 3 {
-                                "本机模拟，不实际按下快捷键"
-                            } else {
-                                "仅测试本机通知，不验证外部连接"
-                            }))),
-                    )
-                    .when(!self.result.is_empty(), |r| {
-                        r.child(
-                            div()
-                                .mt_2()
-                                .p_3()
-                                .rounded_md()
-                                .bg(u.bg())
-                                .text_color(if self.result.starts_with('2') {
-                                    u.ok()
-                                } else {
-                                    u.danger()
-                                })
-                                .child(self.result.clone()),
-                        )
-                    });
-            }
-            page = page.child(self.mark(title, panel));
-        }
-        page.child(
-            row()
-                .mt_4()
-                .justify_between()
-                .child(
-                    u.button("删除", move |s, _, _| {
+                            .gap_2()
+                            .flex_wrap()
+                            .child(u.small(SOURCE_TITLES[t]))
+                            .child(u.small(state.to_owned()).text_color(color)),
+                    ),
+            )
+            .child(u.switch(enabled, move |s, _, _| s.enable(i)))
+            .child(
+                u.tool("edit", "编辑触发器", move |s, w, cx| {
+                    s.edit(Some(i), 0, None, false, w, cx)
+                })
+                .bg(u.group()),
+            )
+            .child(u.more(
+                opts(&[("duplicate", "复制为新触发器"), ("delete", "删除触发器")]),
+                move |s, action, w, cx| {
+                    if action == "duplicate" {
+                        return s.edit(Some(i), 0, None, true, w, cx);
+                    }
+                    if action == "delete" {
                         s.check(
                             "删除触发器",
                             format!("删除「{}」？", strv(&s.cfg["hooks"][i]["name"])),
                             move |s, w, cx| {
-                                let mut v = s.cfg["hooks"].clone();
-                                v.as_array_mut().unwrap().remove(i);
-                                s.save("hooks", v)?;
+                                let mut hooks = s.cfg["hooks"].clone();
+                                hooks.as_array_mut().unwrap().remove(i);
+                                s.save("hooks", hooks)?;
                                 back(s, w, cx)
                             },
                         );
-                        Ok(())
-                    })
-                    .text_color(u.danger()),
-                )
-                .child(u.button("复制为新触发器", move |s, w, cx| {
-                    s.edit(Some(i), 0, None, true, w, cx)
-                })),
+                    }
+                    Ok(())
+                },
+            ));
+        let mut effects_row = row().flex_wrap().gap_3();
+        for n in arr(&d["fx"])
+            .iter()
+            .filter_map(Value::as_u64)
+            .map(|n| n as usize)
+        {
+            if let Some(label) = EFFECTS.get(n) {
+                effects_row = effects_row.child(
+                    row()
+                        .gap_1()
+                        .child(icon(format!("effect{n}"), 16.).text_color(u.quiet()))
+                        .child(u.small(*label)),
+                );
+            }
+        }
+        let mut page = col()
+            .child(self.mark("接入信息", header))
+            .child(
+                col()
+                    .gap_2()
+                    .mt_3()
+                    .mb_4()
+                    .ml(px(52.))
+                    .child(strv(&d["body"]).to_owned())
+                    .child(effects_row),
+            )
+            .child(self.connection(d));
+        if t != 3 && !arr(&d["fields"]).is_empty() {
+            page = page.child(self.field_table(d));
+        }
+        for (id, title) in [("simulate", "模拟触发"), ("recent", "调用记录")] {
+            let open = self.expanded.contains(id);
+            let mut section = col()
+                .mt_4()
+                .border_t_1()
+                .border_color(u.line())
+                .pt_2()
+                .child(
+                    u.click(
+                        row()
+                            .h(px(36.))
+                            .gap_2()
+                            .rounded_md()
+                            .child(u.arrow(open))
+                            .child(section_title(title)),
+                        move |s, _, _| {
+                            s.toggle(id.into());
+                            Ok(())
+                        },
+                    )
+                    .hover(|r| r.bg(u.hover())),
+                );
+            if open {
+                section = section.child(if id == "recent" {
+                    self.records(Some(&d["id"]))
+                } else {
+                    self.simulation(i)
+                });
+            }
+            page = page.child(self.mark(title, section));
+        }
+        page
+    }
+
+    fn connection(&self, d: &Value) -> Div {
+        let u = &self.ui;
+        let t = kind(d);
+        let line = |label: &'static str| {
+            row()
+                .min_h(px(36.))
+                .child(u.small(label).w(px(80.)).flex_none())
+        };
+        let block = col().bg(u.group()).rounded_lg().px_4().py_2();
+        if t == 3 {
+            return block.child(
+                line("组合键").child(bold(strv(&d["shortcut"]).to_owned()).text_size(px(18.))),
+            );
+        }
+        let builtin = t == 2 && d["builtin"] == true;
+        let broker = &self.cfg["services"]["broker"];
+        let service = self.linked(d);
+        let (label, address) = match t {
+            0 => ("POST 地址", http_address(&self.cfg, d)),
+            1 => ("组播地址", strv(&service["address"]).to_owned()),
+            _ if builtin => ("内置服务器", format!("mqtt://127.0.0.1:{}", broker["port"])),
+            _ => ("外部服务器", strv(&service["address"]).to_owned()),
+        };
+        let value = |text: String| grow().font_family("Menlo").text_size(px(13.)).child(text);
+        let mut info = block.child(
+            line(label)
+                .child(value(address.clone()))
+                .when(!address.is_empty(), |r| {
+                    r.child(u.tool("copy", "复制地址", copy(address)))
+                }),
+        );
+        if t == 0 {
+            return info;
+        }
+        if builtin {
+            let on = broker["on"] == true;
+            if !on || broker["auth"] == true || broker["lan"] == true {
+                info = info.child(
+                    row()
+                        .ml(px(92.))
+                        .flex_wrap()
+                        .gap_2()
+                        .when(broker["auth"] == true, |r| r.child(u.small("已启用认证")))
+                        .when(broker["lan"] == true, |r| {
+                            r.child(u.small("局域网连接使用本机局域网 IP"))
+                        })
+                        .when(!on, |r| {
+                            r.child(
+                                u.button("启用内置服务器", |s, _, _| {
+                                    s.toggle_service("broker", None)
+                                })
+                                .bg(u.bg()),
+                            )
+                        }),
+                );
+            }
+        } else if !strv(&service["name"]).is_empty() {
+            info = info.child(u.small(strv(&service["name"]).to_owned()).ml(px(92.)));
+        }
+        let (label, rule) = if t == 1 {
+            ("允许来源", &service["rule"])
+        } else {
+            ("订阅主题", &d["rule"])
+        };
+        info.child(
+            line(label)
+                .child(value(strv(rule).to_owned()))
+                .when(!strv(rule).is_empty(), |r| {
+                    r.child(u.tool("copy", format!("复制{label}"), copy(strv(rule).to_owned())))
+                }),
         )
+    }
+
+    fn field_table(&self, d: &Value) -> Div {
+        let u = &self.ui;
+        let fields = arr(&d["fields"]);
+        let defaults = fields
+            .iter()
+            .any(|f| f[2] != true && !strv(&f[4]).is_empty());
+        let mut table = col().mt_4().gap_2().child(
+            row()
+                .child(grow().child(u.small("字段名")))
+                .child(u.small("类型").w(px(64.)))
+                .child(u.small("必填").w(px(52.)))
+                .child(grow().child(u.small("示例值")))
+                .when(defaults, |r| r.child(grow().child(u.small("默认值")))),
+        );
+        for f in fields {
+            let ty = match strv(&f[3]) {
+                "number" => "数字",
+                "boolean" => "布尔值",
+                _ => "文本",
+            };
+            let required = f[2] == true;
+            table = table.child(
+                row()
+                    .min_h(px(24.))
+                    .child(
+                        grow()
+                            .font_family("Menlo")
+                            .text_size(px(13.))
+                            .child(strv(&f[0]).to_owned()),
+                    )
+                    .child(div().w(px(64.)).child(ty))
+                    .child(div().w(px(52.)).child(if required { "是" } else { "否" }))
+                    .child(grow().child(strv(&f[1]).to_owned()))
+                    .when(defaults, |r| {
+                        r.child(grow().when(!required, |v| v.child(strv(&f[4]).to_owned())))
+                    }),
+            );
+        }
+        table
+    }
+
+    fn simulation(&self, i: usize) -> Div {
+        let u = &self.ui;
+        let d = &self.cfg["hooks"][i];
+        let t = kind(d);
+        let mut panel = col().gap_3().mt_2();
+        if matches!(t, 1 | 2) {
+            panel = panel.child(
+                row()
+                    .child(div().w(px(92.)).child(if t == 1 {
+                        "发送方 IPv4"
+                    } else {
+                        "发布主题"
+                    }))
+                    .child(grow().child(self.input("/origin"))),
+            );
+        }
+        if t != 3 {
+            panel = panel.child(
+                col()
+                    .gap_2()
+                    .child(
+                        row()
+                            .gap_2()
+                            .child(grow().child(if t == 0 {
+                                "application/json"
+                            } else {
+                                "JSON 消息"
+                            }))
+                            .child(u.button("错误示例", |s, w, cx| {
+                                s.reset_input("/payload", r#"{"unexpected": }"#.into(), w, cx);
+                                s.result.clear();
+                                Ok(())
+                            }))
+                            .child(u.button("恢复示例", move |s, w, cx| {
+                                s.reset_input("/payload", payload(&s.cfg["hooks"][i]), w, cx);
+                                s.result.clear();
+                                Ok(())
+                            }))
+                            .child(u.button(
+                                if t == 0 {
+                                    "复制 cURL"
+                                } else {
+                                    "复制消息体"
+                                },
+                                move |s, w, cx| {
+                                    let body = strv(&s.data["payload"]);
+                                    let text = if t == 0 {
+                                        curl_example(
+                                            &http_address(&s.cfg, &s.cfg["hooks"][i]),
+                                            body,
+                                        )
+                                    } else {
+                                        body.to_owned()
+                                    };
+                                    copy(text)(s, w, cx)
+                                },
+                            )),
+                    )
+                    .child(self.input("/payload").flex_none()),
+            );
+        }
+        panel
+            .child(
+                row()
+                    .child(grow().child(u.small(if t == 3 {
+                        "仅触发通知，不发送按键"
+                    } else {
+                        "仅本机模拟，不测试网络连接"
+                    })))
+                    .child(u.primary(
+                        if self.testing.is_some() {
+                            "测试中…"
+                        } else {
+                            ["模拟 POST", "模拟接收组播", "模拟发布消息", "模拟快捷键"][t]
+                        },
+                        move |s, _, cx| {
+                            if s.testing.is_some() {
+                                return Ok(());
+                            }
+                            let origin = strv(&s.data["origin"]).trim();
+                            let request = json!([
+                                "test",
+                                s.cfg["hooks"][i]["id"],
+                                s.data["payload"],
+                                if origin.is_empty() {
+                                    "127.0.0.1"
+                                } else {
+                                    origin
+                                }
+                            ]);
+                            s.run_test(request, cx);
+                            Ok(())
+                        },
+                    )),
+            )
+            .when(!self.result.is_empty(), |r| {
+                r.child(
+                    div()
+                        .text_color(if self.result.starts_with('2') {
+                            u.ok()
+                        } else {
+                            u.danger()
+                        })
+                        .child(self.result.clone()),
+                )
+            })
     }
     fn run_test(&mut self, request: Value, cx: &mut Cx) {
         self.result.clear();
+        let payload = self.data["payload"].clone();
+        let origin = self.data["origin"].clone();
         self.testing = Some(cx.spawn(async move |weak, cx| {
             let mut result = cx
                 .background_executor()
@@ -907,30 +1012,46 @@ impl Settings {
             }
             let _ = weak.update(cx, |s, cx| {
                 s.testing = None;
-                s.result = result.map_or_else(|e| e, |v| strv(&v).to_owned());
-                s.expanded.insert("simulate".into());
+                if s.data["payload"] == payload && s.data["origin"] == origin {
+                    s.result = result.map_or_else(|e| e, |v| strv(&v).to_owned());
+                    s.expanded.insert("simulate".into());
+                }
                 s.read_logs(true, cx);
                 cx.notify();
             });
         }));
     }
 }
-fn source_choice(cfg: &Value, t: usize) -> (&'static str, Option<usize>) {
+fn source_label(d: &Value, service: &Value) -> String {
+    let t = kind(d);
+    let detail = match t {
+        3 => strv(&d["shortcut"]),
+        2 if d["builtin"] == true => "内置服务器",
+        1 | 2 => strv(&service["name"]),
+        _ => "",
+    };
+    if detail.is_empty() {
+        SOURCE_TITLES[t].to_owned()
+    } else {
+        format!("{} · {detail}", SOURCE_TITLES[t])
+    }
+}
+
+fn source_choice(cfg: &Value, t: usize) -> (Option<&'static str>, Option<usize>) {
     let services = &cfg["services"];
     let enabled = |list: &Value| arr(list).iter().position(|s| s["enabled"] == true);
     match t {
-        0 if cfg["httpOn"] != true => ("HTTP 已关闭", None),
-        1 if arr(&services["groups"]).is_empty() => ("需添加组播地址", None),
+        0 if cfg["httpOn"] != true => (Some("HTTP 已关闭"), None),
+        1 if arr(&services["groups"]).is_empty() => (Some("需添加组播地址"), None),
         1 => match enabled(&services["groups"]) {
-            Some(i) => ("已配置组播地址", Some(i)),
-            None => ("组播已停用", Some(0)),
+            Some(i) => (None, Some(i)),
+            None => (Some("组播已停用"), Some(0)),
         },
         2 if services["broker"]["on"] != true => match enabled(&services["remotes"]) {
-            Some(i) => ("已配置外部服务器", Some(i)),
-            None => ("需启用或添加服务器", None),
+            Some(i) => (None, Some(i)),
+            None => (Some("需启用或添加服务器"), None),
         },
-        2 => ("内置服务器已启用", None),
-        _ => ("可直接使用", None),
+        _ => (None, None),
     }
 }
 
@@ -942,12 +1063,38 @@ fn trigger_state(enabled: bool, paused: bool, warning: &str) -> &str {
     } else if paused {
         "已暂停接收"
     } else {
-        "● 等待触发"
+        "等待触发"
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn list_sources_show_the_relevant_service_or_shortcut() {
+        use super::source_label;
+        let service = json!({"name":"办公室"});
+        for (d, expected) in [
+            (json!({"type":0}), "HTTP 请求"),
+            (json!({"type":1}), "UDP 组播 · 办公室"),
+            (json!({"type":2}), "MQTT 订阅 · 办公室"),
+            (json!({"type":2,"builtin":true}), "MQTT 订阅 · 内置服务器"),
+            (json!({"type":3,"shortcut":"⌥⌘N"}), "全局快捷键 · ⌥⌘N"),
+        ] {
+            assert_eq!(source_label(&d, &service), expected);
+        }
+        assert_eq!(source_label(&json!({"type":1}), &Value::Null), "UDP 组播");
+    }
+
+    #[test]
+    fn copied_request_uses_the_current_body_and_a_reachable_host() {
+        let address = |bind| super::http_address(&json!({"bind":bind}), &json!({"id":"hook"}));
+        assert_eq!(address("[::]:8888"), "http://[::1]:8888/api/hooks/hook");
+        assert_eq!(address("10.0.0.0:80"), "http://10.0.0.0:80/api/hooks/hook");
+        assert_eq!(
+            super::curl_example(&address("0.0.0.0:80"), r#"{"text":"it's ready"}"#),
+            r#"curl 'http://127.0.0.1:80/api/hooks/hook' -H 'Content-Type: application/json' -d '{"text":"it'\''s ready"}'"#
+        );
+    }
     #[test]
     fn global_resume_does_not_mask_service_or_rule_state() {
         use super::trigger_state;
@@ -956,19 +1103,25 @@ mod tests {
             assert_eq!(trigger_state(true, paused, "连接中"), "连接中");
         }
         assert_eq!(trigger_state(true, true, ""), "已暂停接收");
-        assert_eq!(trigger_state(true, false, ""), "● 等待触发");
+        assert_eq!(trigger_state(true, false, ""), "等待触发");
     }
     use super::{Value, json, payload};
     #[test]
     fn new_trigger_prefers_an_enabled_source() {
         let mut cfg = json!({"httpOn":false,"services":{"broker":{"on":false},"groups":[],"remotes":[{"enabled":false},{"enabled":true}]}});
-        assert_eq!(super::source_choice(&cfg, 0).0, "HTTP 已关闭");
-        assert_eq!(super::source_choice(&cfg, 1).1, None);
-        assert_eq!(super::source_choice(&cfg, 2).1, Some(1));
+        assert_eq!(super::source_choice(&cfg, 0), (Some("HTTP 已关闭"), None));
+        assert_eq!(
+            super::source_choice(&cfg, 1),
+            (Some("需添加组播地址"), None)
+        );
+        assert_eq!(super::source_choice(&cfg, 2), (None, Some(1)));
+        assert_eq!(super::source_choice(&cfg, 3), (None, None));
         cfg["services"]["groups"] = cfg["services"]["remotes"].clone();
         cfg["services"]["broker"]["on"] = json!(true);
-        assert_eq!(super::source_choice(&cfg, 1).1, Some(1));
-        assert_eq!(super::source_choice(&cfg, 2).1, None);
+        assert_eq!(super::source_choice(&cfg, 1), (None, Some(1)));
+        assert_eq!(super::source_choice(&cfg, 2), (None, None));
+        cfg["services"]["groups"][1]["enabled"] = json!(false);
+        assert_eq!(super::source_choice(&cfg, 1), (Some("组播已停用"), Some(0)));
     }
     #[test]
     fn detail_ignores_unrelated_updates_without_filtering_shared_history() {
