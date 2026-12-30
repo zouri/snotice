@@ -230,12 +230,11 @@ impl Settings {
                 .bg(u.bg()),
             )
             .child(
-                u.button("管理", |s, w, _| {
+                u.button("管理", |s, _, _| {
                     s.audio.pending = None;
                     panel::ask(json!(["preview-tone", null]))?;
                     s.audio.library = media(json!(["list", true]))?;
                     s.modal = Some(Modal::Sounds);
-                    s.focus.focus(w);
                     Ok(())
                 })
                 .bg(u.bg()),
@@ -262,6 +261,7 @@ impl Settings {
         self.stop_audio();
         let f = f.to_owned();
         self.check(
+            "移到废纸篓",
             format!(
                 "将“{}”移到废纸篓？原始音频文件不会被删除。",
                 strv(&self.audio.library["names"][&f])
@@ -345,18 +345,14 @@ impl Settings {
             if let (Some(start), Some(end)) = (clip[0].as_f64(), clip[1].as_f64()) {
                 info = info.child(u.small(format!("{} 至 {}", time(start), time(end))))
             }
-            if !users.is_empty() {
-                info = info.child(u.small(format!("使用中：{}", users.join("、"))))
-            }
+            info = info.child(self.asset_users("tone", &id));
             let file = f.to_owned();
             let trim = file.clone();
-            let rename = file.clone();
-            let remove = file.clone();
             let mut line = row()
                 .gap_2()
                 .child(
                     u.tool(
-                        if playing { "pause0" } else { "pause1" },
+                        if playing { "square" } else { "pause1" },
                         if playing { "停止" } else { "试听" },
                         move |s, _, _| s.play_file(&id),
                     )
@@ -365,25 +361,29 @@ impl Settings {
                 .child(info)
                 .child(u.small(time(lib["durations"][f].as_f64().unwrap_or_default())));
             if a.trim != f {
-                let reveal = f.to_owned();
+                let mut actions = opts(&[("rename", "重命名")]);
+                if standalone {
+                    actions.push(("reveal".into(), "在 Finder 中显示".into()));
+                }
+                if users.is_empty() {
+                    actions.push(("asset-delete".into(), "删除提示音…".into()));
+                }
                 line = line
                     .child(u.button("裁剪", move |s, w, cx| s.begin_trim(trim.clone(), w, cx)))
-                    .when(standalone, |r| {
-                        r.child(u.tool("folder", "在 Finder 中显示", move |_, _, _| {
-                            media(json!(["reveal", reveal])).map(|_| ())
-                        }))
-                    })
-                    .child(u.tool("edit", "重命名", move |s, w, cx| {
-                        s.stop_audio();
-                        s.audio.rename = rename.clone();
-                        s.data["form"]["rename"] = s.audio.library["names"][&rename].clone();
-                        s.bind("/form/rename", "提示音名称", w, cx);
-                        s.inputs["/form/rename"].update(cx, |i, cx| i.focus(w, cx));
-                        Ok(())
-                    }))
                     .child(
-                        u.tool("trash", "删除", move |s, _, _| s.remove_sound(&remove))
-                            .text_color(u.danger()),
+                        u.more(actions, move |s, action, w, cx| match action.as_str() {
+                            "reveal" => media(json!(["reveal", file])).map(|_| ()),
+                            "rename" => {
+                                s.stop_audio();
+                                s.audio.rename = file.clone();
+                                s.data["form"]["rename"] = s.audio.library["names"][&file].clone();
+                                s.bind("/form/rename", "提示音名称", w, cx);
+                                s.inputs["/form/rename"].update(cx, |i, cx| i.focus(w, cx));
+                                Ok(())
+                            }
+                            "asset-delete" => s.remove_sound(&file),
+                            _ => Ok(()),
+                        }),
                     );
             }
             root = root.child(line);
@@ -411,7 +411,7 @@ impl Settings {
                     .child(
                         self.ui
                             .tool(
-                                if playing { "pause0" } else { "pause1" },
+                                if playing { "square" } else { "pause1" },
                                 if playing { "停止" } else { "试听" },
                                 move |s, _, _| s.play_file(&id),
                             )
@@ -679,7 +679,11 @@ impl Settings {
                     Ok(())
                 }))
                 .child(grow().child(u.small(if self.valid_clip().is_ok() {
-                    format!("片段 {}", time(clip[1] - clip[0]))
+                    format!(
+                        "片段 {} · 原长 {}",
+                        time(clip[1] - clip[0]),
+                        time(a.duration)
+                    )
                 } else {
                     "请检查起止时间".into()
                 })))

@@ -128,6 +128,11 @@ impl Settings {
                         .w(px(118.))
                         .h(px(32.))
                         .rounded_md()
+                        .when(active, |r| {
+                            r.bg(u.selected())
+                                .text_color(white())
+                                .font_weight(FontWeight::MEDIUM)
+                        })
                         .child(icon(icon_id, 16.).text_color(if active {
                             rgb(0xffffff)
                         } else {
@@ -141,24 +146,26 @@ impl Settings {
                         Ok(())
                     },
                 )
-                .when(active, |r| r.bg(rgb(0x2064df)).text_color(white()))
-                .when(!active, |r| r.hover(|r| r.bg(rgba(0x4383dd22)))),
+                .when(!active, |r| r.hover(|r| r.bg(u.tint()))),
             );
         }
-        let mut page =
-            col()
-                .child(h2("素材管理"))
-                .child(row().mt_4().justify_between().child(tabs).child(u.primary(
-                    if sounds {
-                        "导入音频…"
-                    } else {
-                        "导入透明视频…"
-                    },
-                    move |s, _, cx| {
-                        s.import_media(tab, None, cx);
-                        Ok(())
-                    },
-                )));
+        let mut page = col()
+            .child(row().child(h2("素材管理")).when(!sounds, |r| {
+                r.child(u.button("停止预览", |_, _, _| {
+                    panel::ask(json!(["stop"])).map(|_| ())
+                }))
+            }))
+            .child(row().mt_4().justify_between().child(tabs).child(u.primary(
+                if sounds {
+                    "导入音频…"
+                } else {
+                    "导入透明视频…"
+                },
+                move |s, _, cx| {
+                    s.import_media(tab, None, cx);
+                    Ok(())
+                },
+            )));
         let group = || col().gap_3().bg(u.group()).rounded_lg().p_3();
         if sounds {
             return page
@@ -191,15 +198,67 @@ impl Settings {
                     .mt_3()
                     .text_color(u.accent()),
                 |_, _, _| media(json!(["animation-credits"])).map(|_| ()),
-            ),
+            )
+            .hover(|r| r.underline()),
         )
     }
 
     pub(super) fn asset_users(&self, key: &str, id: &str) -> Div {
         let users = references(&self.cfg["hooks"], key, id);
-        div().min_w_0().when(!users.is_empty(), |r| {
-            r.child(self.ui.small(format!("使用中：{}", users.join("、"))))
-        })
+        if users.is_empty() {
+            return div();
+        }
+        let token = format!("refs:{key}:{id}");
+        let open = self.expanded.contains(&token);
+        let locked = if id.starts_with("custom:") {
+            " · 引用中不可删除"
+        } else {
+            ""
+        };
+        col()
+            .child(
+                self.ui
+                    .click(
+                        row().gap_1().child(self.ui.arrow(open)).child(
+                            self.ui
+                                .small(format!("{} 个触发器{locked}", users.len()))
+                                .text_color(self.ui.accent()),
+                        ),
+                        move |s, _, _| {
+                            s.toggle(token.clone());
+                            Ok(())
+                        },
+                    )
+                    .hover(|r| r.underline()),
+            )
+            .when(open, |r| r.child(self.reference_links(&users)))
+    }
+
+    pub(super) fn reference_links(&self, users: &[&str]) -> Div {
+        let mut links = row().gap_1().flex_wrap().min_w_0();
+        for name in users {
+            let label = self.ui.small((*name).to_owned()).max_w(px(210.)).truncate();
+            if self.modal.is_none()
+                && let Some(i) = arr(&self.cfg["hooks"])
+                    .iter()
+                    .position(|d| d["name"] == *name)
+            {
+                links = links.child(
+                    self.ui
+                        .click(
+                            label.text_color(self.ui.accent()).py_1(),
+                            move |s, w, cx| {
+                                s.navigate(Page::Detail(i), w, cx);
+                                Ok(())
+                            },
+                        )
+                        .hover(|r| r.underline()),
+                );
+            } else {
+                links = links.child(label);
+            }
+        }
+        links
     }
 
     fn animation_row(&self, id: String, name: &str) -> Div {
@@ -247,41 +306,52 @@ impl Settings {
         line = line
             .child(info.child(self.asset_users("animation", &id)))
             .child(u.tool("pause1", "预览动画", move |_, _, _| {
-            panel::ask(
-                json!(["sample",{"name":"预览动画","enabled":true,"fields":[],"body":"","fx":[5],
-                    "cfg":{"animation":preview}}]),
-            )
-            .map(|_| ())
-        }));
+                let rule = json!({"name":"预览动画","enabled":true,"fields":[],"body":"","fx":[5],
+                    "cfg":{"animation":preview}});
+                panel::ask(json!(["sample", rule])).map(|_| ())
+            }));
         let Some(f) = file else { return line };
         let file = f.to_owned();
-        let rename = file.clone();
-        let reveal = file.clone();
-        let replace = file.clone();
         let title = name.to_owned();
-        line.child(u.tool("folder", "在 Finder 中显示", move |_, _, _| {
-            media(json!(["animation-reveal", reveal])).map(|_| ())
-        }))
-        .child(u.tool("edit", "重命名", move |s, w, cx| {
-            s.data["form"] = json!({"animation":rename,"rename":s.animations["names"][&rename]});
-            s.bind("/form/rename", "动画名称", w, cx);
-            s.inputs["/form/rename"].update(cx, |i, cx| i.focus(w, cx));
-            Ok(())
-        }))
-        .child(u.tool("replace", "替换视频", move |s, _, _| {
-            let file = replace.clone();
-            s.check(
-                format!("替换“{title}”？所有引用它的触发器都将使用新视频。"),
-                move |s, _, cx| {
-                    s.import_media(MediaTab::Animations, Some(&file), cx);
+        let count = references(&self.cfg["hooks"], "animation", &id).len();
+        let mut actions = opts(&[
+            ("reveal", "在 Finder 中显示"),
+            ("rename", "重命名"),
+            ("replace", "替换视频…"),
+        ]);
+        if count == 0 {
+            actions.push(("asset-delete".into(), "删除动画…".into()));
+        }
+        line.child(
+            u.more(actions, move |s, action, w, cx| match action.as_str() {
+                "reveal" => media(json!(["animation-reveal", file])).map(|_| ()),
+                "rename" => {
+                    s.data["form"] =
+                        json!({"animation":file,"rename":s.animations["names"][&file]});
+                    s.bind("/form/rename", "动画名称", w, cx);
+                    s.inputs["/form/rename"].update(cx, |i, cx| i.focus(w, cx));
                     Ok(())
-                },
-            );
-            Ok(())
-        }))
-        .child(
-            u.tool("trash", "删除", move |s, _, _| s.remove_animation(&file))
-                .text_color(u.danger()),
+                }
+                "replace" => {
+                    let file = file.clone();
+                    let impact = if count == 0 {
+                        String::new()
+                    } else {
+                        format!("关联的 {count} 个触发器将使用新视频。")
+                    };
+                    s.check(
+                        "替换视频",
+                        format!("替换“{title}”？{impact}"),
+                        move |s, _, cx| {
+                            s.import_media(MediaTab::Animations, Some(&file), cx);
+                            Ok(())
+                        },
+                    );
+                    Ok(())
+                }
+                "asset-delete" => s.remove_animation(&file),
+                _ => Ok(()),
+            }),
         )
     }
 
@@ -306,6 +376,7 @@ impl Settings {
         let name = strv(&self.animations["names"][file]);
         let file = file.to_owned();
         self.check(
+            "移到废纸篓",
             format!("将“{name}”移到废纸篓？原始视频不会被删除。"),
             move |s, w, cx| {
                 media(json!(["animation-delete", file]))?;

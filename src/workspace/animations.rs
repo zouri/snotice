@@ -18,6 +18,7 @@ unsafe extern "C" {
 
 pub(super) struct Preview {
     id: Arc<str>,
+    poster: bool,
     clip: Option<Clip>,
     failed: bool,
 }
@@ -238,14 +239,37 @@ impl ResizeDrag {
     }
 }
 
+fn resumed_start(started: Instant, paused: Instant, now: Instant) -> Instant {
+    // A clip decoded while inactive should start at its first frame.
+    now - paused.saturating_duration_since(started)
+}
+
 impl Settings {
+    pub(super) fn resume_previews(&mut self) {
+        let Some(paused) = self.paused_at.take() else {
+            return;
+        };
+        let now = Instant::now();
+        self.start = resumed_start(self.start, paused, now);
+        if let Some(clip) = self
+            .animation_preview
+            .as_mut()
+            .and_then(|p| p.clip.as_mut())
+        {
+            clip.started = resumed_start(clip.started, paused, now);
+        }
+    }
+
     pub(super) fn sync_animation_preview(&mut self, w: &mut Window, cx: &mut Cx) {
         let rule = &self.data["d"];
         let selected = (matches!(self.page, Page::Edit(_))
             && self.expanded.contains("fx5")
             && rule["cfg"]["animationPosition"] == "custom")
             .then(|| strv(&rule["cfg"]["animation"]));
-        if self.animation_preview.as_ref().map(|p| &*p.id) == selected {
+        let poster = self.reduced_motion;
+        if self.animation_preview.as_ref().map(|p| (&*p.id, p.poster))
+            == selected.map(|id| (id, poster))
+        {
             return;
         }
         if let Some(old) = self.animation_preview.take()
@@ -258,13 +282,14 @@ impl Settings {
         let token = Arc::downgrade(&id);
         self.animation_preview = Some(Preview {
             id,
+            poster,
             clip: None,
             failed: false,
         });
         let read = cx.background_executor().spawn({
             let file = selected.to_owned();
             let owner = token.clone();
-            async move { load_clip(&file, owner, false) }
+            async move { load_clip(&file, owner, poster) }
         });
         cx.spawn(async move |weak, cx| {
             let clip = read.await;
@@ -343,7 +368,10 @@ impl Settings {
         let speed = cfg["animationSpeed"].as_f64().unwrap_or(100.) / 100.;
         let frames = clip.frames.clone();
         let duration = clip.duration;
-        let started = clip.started;
+        let elapsed = self
+            .paused_at
+            .unwrap_or_else(Instant::now)
+            .saturating_duration_since(clip.started);
         let moving = matches!(self.drag, Some(DragState::Animation(_)));
         let dragging = moving || matches!(self.drag, Some(DragState::Resize(_)));
         let weak = self.ui.view.clone();
@@ -370,12 +398,11 @@ impl Settings {
                             if !w.content_mask().bounds.intersects(&b) {
                                 return;
                             }
-                            let phase =
-                                (started.elapsed().as_secs_f64() * speed / duration).fract();
+                            let phase = (elapsed.as_secs_f64() * speed / duration).fract();
                             let index = (phase * frames.frame_count() as f64) as usize;
                             let _ =
                                 w.paint_image(b, Corners::default(), frames.clone(), index, false);
-                            if frames.frame_count() > 1 {
+                            if frames.frame_count() > 1 && w.is_window_active() {
                                 w.request_animation_frame();
                             }
                         },
@@ -563,6 +590,22 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preview_clock_excludes_inactive_time() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let paused = start + Duration::from_millis(350);
+        let now = paused + Duration::from_secs(30);
+        assert_eq!(
+            now - super::resumed_start(start, paused, now),
+            Duration::from_millis(350)
+        );
+        assert_eq!(
+            super::resumed_start(paused + Duration::from_secs(2), paused, now),
+            now
+        );
+    }
+
     use super::{PositionDrag, ResizeDrag, preview_size};
     use gpui::{point, px, size};
 

@@ -16,7 +16,7 @@ use std::{
 };
 use tokio::{runtime::Runtime, sync::Semaphore, task::JoinHandle};
 
-fn broker(address: &str) -> Result<(&str, u16, bool), String> {
+pub(crate) fn broker(address: &str) -> Result<(&str, u16, bool), String> {
     let (scheme, endpoint) = address
         .split_once("://")
         .ok_or("请使用 mqtt:// 或 mqtts://")?;
@@ -40,15 +40,20 @@ fn broker(address: &str) -> Result<(&str, u16, bool), String> {
     Ok((host, port, scheme == "mqtts"))
 }
 
-fn validate_group(address: &str, filter: &str) -> Result<(), String> {
-    if filter.len() > 1024 || filter.chars().any(char::is_control) {
-        return Err("过滤条件无效".into());
-    }
+pub(crate) fn group_address(address: &str) -> Result<(), String> {
     let group = address
         .parse::<SocketAddrV4>()
         .map_err(|_| "组播地址格式应为 IPv4:端口")?;
     if !group.ip().is_multicast() || group.port() == 0 || group.ip().octets()[..3] == [224, 0, 0] {
         return Err("请使用有效的 IPv4 组播地址和非零端口，避开 224.0.0.x".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_group(address: &str, filter: &str) -> Result<(), String> {
+    group_address(address)?;
+    if filter.len() > 1024 || filter.chars().any(char::is_control) {
+        return Err("过滤条件无效".into());
     }
     if server::rules(filter)?
         .iter()

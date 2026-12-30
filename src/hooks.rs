@@ -58,12 +58,21 @@ pub(crate) fn template(text: &str, values: &Value) -> Result<String, String> {
 }
 
 fn fields(rule: &Value, input: Option<&Value>) -> Result<Value, String> {
+    checked_fields(rule, input, &mut (0, 0))
+}
+
+pub(crate) fn checked_fields(
+    rule: &Value,
+    input: Option<&Value>,
+    field_at: &mut (usize, usize),
+) -> Result<Value, String> {
     let mut values = json!({});
     let fields = rule["fields"].as_array().ok_or("缺少字段列表")?;
     if fields.len() > 64 {
         return Err("最多 64 个字段".into());
     }
-    for field in fields {
+    for (index, field) in fields.iter().enumerate() {
+        *field_at = (index, 0);
         let key = field[0].as_str().ok_or("缺少字段名")?;
         if !valid_id(key)
             || key.contains('-')
@@ -80,10 +89,12 @@ fn fields(rule: &Value, input: Option<&Value>) -> Result<Value, String> {
         }
         let fallback = field[4].as_str().unwrap_or("");
         let default = if !required && !fallback.trim().is_empty() {
+            field_at.1 = 4;
             parse(kind, fallback)?
         } else {
             json!("")
         };
+        field_at.1 = 1;
         let value = if let Some(obj) = input {
             obj.get(key).cloned()
         } else if !example.trim().is_empty() {

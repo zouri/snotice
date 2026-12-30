@@ -29,13 +29,14 @@ fn copy(text: String) -> impl Fn(&mut Settings, &mut Window, &mut Cx) -> Done {
     }
 }
 impl Settings {
-    pub(super) fn sidebar(&self, small: bool) -> Div {
+    pub(super) fn sidebar(&self) -> Div {
         let u = &self.ui;
+        let extra = self.layout.sidebar - 156.;
         let mut side = col()
             .bg(u.color(0xf1f4f9, 0x1c1c1e))
             .h_full()
-            .w(px(if small { 156. } else { 176. }))
-            .p(px(if small { 12. } else { 16. }))
+            .w(px(self.layout.sidebar))
+            .p(px(12. + extra / 5.))
             .child(
                 row()
                     .gap_1()
@@ -43,7 +44,7 @@ impl Settings {
                     .mb(px(24.))
                     .ml(-px(4.))
                     .child(logo())
-                    .child(bold("SNotice").text_size(px(if small { 17. } else { 19. }))),
+                    .child(bold("SNotice").text_size(px(18.))),
             );
         for (i, label, page) in [
             (0, "触发器", Page::List),
@@ -64,6 +65,11 @@ impl Settings {
                         .rounded_md()
                         .mb_2()
                         .when(i == 2, |r| r.mt(px(20.)))
+                        .when(active, |r| {
+                            r.bg(u.selected())
+                                .text_color(white())
+                                .font_weight(FontWeight::MEDIUM)
+                        })
                         .child(icon(format!("nav{i}"), 18.).text_color(if active {
                             rgb(0xffffff)
                         } else {
@@ -71,12 +77,14 @@ impl Settings {
                         }))
                         .child(label),
                     move |s, w, cx| {
-                        s.navigate(page, w, cx);
+                        if s.page != page && !(matches!(page, Page::Library(_)) && active) {
+                            s.navigate(page, w, cx);
+                        }
                         Ok(())
                     },
                 )
-                .when(active, |r| r.bg(rgb(0x2064df)).text_color(white()))
-                .when(!active, |r| r.hover(|x| x.bg(rgba(0x4383dd22)))),
+                .id(("sidebar", i as usize))
+                .when(!active, |r| r.hover(|x| x.bg(u.tint()))),
             );
         }
         let i = match strv(&self.cfg["appearance"]) {
@@ -86,11 +94,15 @@ impl Settings {
         };
         let next = (i + 1) % 3;
         let names = ["跟随系统", "浅色", "深色"];
-        side.child(grow()).child(u.tool(
-            format!("theme{i}"),
-            format!("外观：{}，点击切换到{}", names[i], names[next]),
-            move |s, _, _| s.save("appearance", json!(["system", "light", "dark"][next])),
-        ))
+        side.child(grow()).child(
+            u.tool(
+                format!("theme{i}"),
+                format!("外观：{}，点击切换到{}", names[i], names[next]),
+                move |s, w, cx| s.set_appearance(["system", "light", "dark"][next], w, cx),
+            )
+            .id("appearance")
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default()),
+        )
     }
     pub(super) fn general(&self) -> Div {
         let u = &self.ui;
@@ -101,7 +113,7 @@ impl Settings {
                 .h(px(46.))
                 .justify_between()
                 .child(title)
-                .child(u.switch(on ^ (k == "showNotifications"), move |s, _, _| {
+                .child(u.switch(on, move |s, _, _| {
                     if k != "autoLaunchOnLogin" {
                         return s.save(k, json!(!on));
                     }
@@ -117,11 +129,11 @@ impl Settings {
         };
         col()
             .child(h2("通用设置"))
-            .child(h3("应用").mt(px(30.)))
+            .child(h3("应用"))
             .child(
                 group()
                     .child(switch("登录时启动", "autoLaunchOnLogin"))
-                    .child(switch("暂停接收所有触发", "showNotifications")),
+                    .child(switch("接收通知", "showNotifications")),
             )
             .child(h3("通知通道"))
             .child(
@@ -131,43 +143,26 @@ impl Settings {
                     .child(switch("动画特效", "showAnimation"))
                     .child(switch("声音", "showSound")),
             )
-            .child(h3("屏幕与预览"))
+            .child(h3("屏幕"))
             .child(
-                group()
-                    .child(
-                        row()
-                            .h(px(60.))
-                            .justify_between()
-                            .child("屏幕效果显示位置")
-                            .child(
-                                u.select(
-                                    strv(&self.cfg["display"]),
-                                    opts(&[
-                                        ("primary", "主屏幕"),
-                                        ("cursor", "鼠标所在屏幕"),
-                                        ("all", "所有屏幕"),
-                                    ]),
-                                    |s, k, _, _| s.save("display", json!(k)),
-                                )
-                                .w(px(156.)),
-                            ),
-                    )
-                    .child(
-                        row()
-                            .h(px(60.))
-                            .justify_between()
-                            .child("菜单栏预览时长")
-                            .child(
-                                u.select(
-                                    &self.cfg["previewSeconds"].to_string(),
-                                    opts(&[("2", "2 秒"), ("4", "4 秒"), ("8", "8 秒")]),
-                                    |s, k, _, _| {
-                                        s.save("previewSeconds", json!(k.parse::<u64>().unwrap()))
-                                    },
-                                )
-                                .w(px(92.)),
-                            ),
-                    ),
+                group().child(
+                    row()
+                        .h(px(60.))
+                        .justify_between()
+                        .child("屏幕效果显示位置")
+                        .child(
+                            u.select(
+                                strv(&self.cfg["display"]),
+                                opts(&[
+                                    ("primary", "主屏幕"),
+                                    ("cursor", "鼠标所在屏幕"),
+                                    ("all", "所有屏幕"),
+                                ]),
+                                |s, k, _, _| s.save("display", json!(k)),
+                            )
+                            .w(px(156.)),
+                        ),
+                ),
             )
     }
     fn filters(&self, logs: bool) -> Div {
@@ -180,7 +175,7 @@ impl Settings {
                 .map(|(i, v)| (i.to_string(), v.to_string())),
         );
         row()
-            .mt(px(22.))
+            .mt(px(16.))
             .mb(px(12.))
             .gap_2()
             .when(!logs, |r| r.child(self.input("/search")))
@@ -234,7 +229,7 @@ impl Settings {
             _ => self.linked(d)["enabled"] == false,
         }
     }
-    fn status_error(&self, d: &Value) -> &'static str {
+    pub(super) fn status_error(&self, d: &Value) -> &str {
         if kind(d) == 3
             && d["enabled"] == true
             && arr(&self.runtime["hotkeyErrors"]).contains(&d["shortcut"])
@@ -242,6 +237,18 @@ impl Settings {
             "快捷键注册失败"
         } else if self.blocked(d) {
             "服务已停用"
+        } else if d["enabled"] == true && matches!(kind(d), 1 | 2) {
+            let builtin = kind(d) == 2 && d["builtin"] == true;
+            let id = if builtin {
+                "builtin"
+            } else {
+                strv(&self.linked(d)["id"])
+            };
+            match self.runtime[id].as_str() {
+                Some("运行中" | "监听中" | "已订阅") => "",
+                Some(msg) => msg,
+                None => "等待服务",
+            }
         } else {
             ""
         }
@@ -277,38 +284,25 @@ impl Settings {
             .child(
                 row()
                     .child(h2("触发器"))
-                    .child(
-                        u.tool(
-                            if paused { "pause1" } else { "pause0" },
-                            if paused {
-                                "恢复全部"
-                            } else {
-                                "全局暂停"
-                            },
-                            move |s, _, _| s.save("showNotifications", json!(paused)),
+                    .when(!paused, |r| {
+                        r.child(
+                            u.tool("pause0", "暂停接收", |s, _, _| {
+                                s.save("showNotifications", json!(false))
+                            })
+                            .bg(u.group())
+                            .text_color(u.accent()),
                         )
-                        .bg(u.group())
-                        .text_color(u.accent()),
-                    )
-                    .child(
-                        u.tool("plus", "新建触发器", |s, w, cx| {
-                            s.navigate(Page::Pick, w, cx);
-                            Ok(())
-                        })
-                        .bg(rgb(0x2064df))
-                        .text_color(white()),
-                    ),
+                    })
+                    .child(u.add_trigger()),
             )
-            .child(div().mt(px(14.)).text_color(u.quiet()).child(format!(
-                "{} 个触发器　·　{} 个已启用{}",
-                hooks.len(),
-                hooks.iter().filter(|v| v["enabled"] == true).count(),
-                if paused {
-                    "　·　全局已暂停"
-                } else {
-                    ""
-                }
-            )))
+            .child(
+                u.small(format!(
+                    "{} 个触发器 · {} 个已启用",
+                    hooks.len(),
+                    hooks.iter().filter(|v| v["enabled"] == true).count(),
+                ))
+                .mt_2(),
+            )
             .child(self.filters(false));
         let search = strv(&self.data["search"]).to_lowercase();
         let mut count = 0;
@@ -325,11 +319,8 @@ impl Settings {
                 .unwrap_or_else(|| "暂无调用".into());
             let warning = self.status_error(d);
             let mut meta = vec![];
-            if !warning.is_empty() {
-                meta.push(warning.into())
-            }
             meta.push(effects(d));
-            if t != 3 {
+            if t != 3 && !arr(&d["fields"]).is_empty() {
                 meta.push(format!("{} 个字段", arr(&d["fields"]).len()))
             }
             meta.push(last);
@@ -342,30 +333,40 @@ impl Settings {
                 row()
                     .id(("hook", i))
                     .mx(-px(12.))
-                    .my(px(3.))
-                    .py(px(15.))
+                    .my(px(2.))
+                    .py(px(14.))
                     .px_3()
                     .rounded_lg()
                     .hover(move |r| r.bg(hover))
                     .child(
                         u.click(
-                            row()
-                                .flex_1()
-                                .min_w_0()
-                                .child(u.symbol(t, count, 46.))
-                                .child(
-                                    col()
-                                        .flex_1()
-                                        .gap(px(6.))
-                                        .child(bold(strv(&d["name"]).to_owned()).text_size(px(16.)))
-                                        .child(
-                                            row()
-                                                .gap_2()
-                                                .flex_wrap()
-                                                .child(self.tag(d))
-                                                .child(u.small(meta.join(" · "))),
-                                        ),
-                                ),
+                            row().flex_1().min_w_0().child(u.symbol(t, 44.)).child(
+                                col()
+                                    .flex_1()
+                                    .gap(px(6.))
+                                    .child(
+                                        row()
+                                            .flex_wrap()
+                                            .child(
+                                                bold(strv(&d["name"]).to_owned())
+                                                    .text_size(px(16.)),
+                                            )
+                                            .when(!enabled, |r| r.child(u.small("已停用")))
+                                            .when(enabled && !warning.is_empty(), |r| {
+                                                r.child(
+                                                    u.small(warning.to_owned())
+                                                        .text_color(u.status_color(warning)),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        row()
+                                            .gap_2()
+                                            .flex_wrap()
+                                            .child(self.tag(d))
+                                            .child(u.small(meta.join(" · "))),
+                                    ),
+                            ),
                             detail,
                         ),
                     )
@@ -379,22 +380,29 @@ impl Settings {
         }
         page.when(count == 0, |r| {
             r.child(u.empty(if hooks.is_empty() {
-                "还没有触发器，创建第一个 HTTP 通知吧。"
+                "还没有触发器"
             } else {
                 "没有匹配的触发器"
+            }))
+            .child(row().justify_center().child(if hooks.is_empty() {
+                u.primary("新建触发器", |s, w, cx| {
+                    s.navigate(Page::Pick, w, cx);
+                    Ok(())
+                })
+            } else {
+                u.button("清除筛选", |s, w, cx| {
+                    s.data["source"] = json!("");
+                    s.data["filter"] = json!("");
+                    s.reset_input("/search", String::new(), w, cx);
+                    Ok(())
+                })
             }))
         })
     }
     pub(super) fn pick(&self) -> Div {
         let u = &self.ui;
         let mut page = col()
-            .child(
-                u.button("‹ 我的触发器", back)
-                    .bg(u.bg())
-                    .px_0()
-                    .mb_3()
-                    .w(px(96.)),
-            )
+            .child(u.back_button())
             .child(h2("新建触发器"))
             .child(h3("选择触发来源"));
         let descriptions = [
@@ -404,6 +412,7 @@ impl Settings {
             "在任意应用中按下全局快捷键，触发本机通知",
         ];
         for (t, name) in SOURCES.iter().enumerate() {
+            let (state, service) = source_choice(&self.cfg, t);
             let hover = u.hover();
             page = page.child(
                 u.click(
@@ -412,16 +421,22 @@ impl Settings {
                         .bg(u.group())
                         .rounded_lg()
                         .p(px(18.))
-                        .child(u.symbol(t, 0, 46.))
+                        .child(u.symbol(t, 44.))
                         .child(
                             col()
                                 .flex_1()
                                 .gap_1()
-                                .child(bold(*name))
+                                .child(row().flex_wrap().child(bold(*name)).child(
+                                    u.small(state).text_color(if state == "可直接使用" {
+                                        u.ok()
+                                    } else {
+                                        u.quiet()
+                                    }),
+                                ))
                                 .child(div().text_color(u.quiet()).child(descriptions[t])),
                         )
-                        .child(arrow(false)),
-                    move |s, w, cx| s.edit(None, t, None, false, w, cx),
+                        .child(u.arrow(false)),
+                    move |s, w, cx| s.edit(None, t, service, false, w, cx),
                 )
                 .hover(move |r| r.bg(hover)),
             );
@@ -435,21 +450,24 @@ impl Settings {
                 row()
                     .child(h2("请求日志"))
                     .child(u.tool("trash", "清空记录", |s, _, _| {
-                        s.check("清空所有调用记录？", |s, _, _| {
+                        s.check("清空记录", "清空所有调用记录？", |s, _, _| {
                             s.logs = panel::ask(json!(["logs", true]))?;
+                            s.log_request = None;
+                            s.pending_logs = None;
+                            s.expanded.retain(|key| !key.starts_with("log-"));
                             Ok(())
                         });
                         Ok(())
                     })),
             )
             .child(self.filters(true))
-            .child(self.records(None))
+            .child(self.anchor_rows(self.records(None)))
     }
     fn records(&self, hook: Option<&Value>) -> Div {
         let u = &self.ui;
         let mut list = col();
         let mut empty = true;
-        for (i, l) in arr(&self.logs).iter().enumerate() {
+        for l in arr(&self.logs) {
             let t = match strv(&l["method"]) {
                 "MQTT" => 2,
                 "UDP" => 1,
@@ -465,7 +483,8 @@ impl Settings {
                 .find(|a| a["id"] == l["hook"])
                 .map(|a| strv(&a["name"]))
                 .unwrap_or(strv(&l["path"]));
-            let id = format!("log-{}-{i}", l["time"]);
+            let id = format!("log-{}", l["id"]);
+            let row_id = SharedString::from(id.clone());
             let open = self.expanded.contains(&id);
             empty = false;
             let hover = u.hover();
@@ -479,7 +498,11 @@ impl Settings {
                             .px(px(10.))
                             .child(
                                 row()
-                                    .child(arrow(open))
+                                    .child(u.arrow(open))
+                                    .child(
+                                        icon(if good { "circle-check" } else { "circle-x" }, 16.)
+                                            .text_color(if good { u.ok() } else { u.danger() }),
+                                    )
                                     .child(
                                         bold(if good { "成功" } else { "失败" })
                                             .text_color(if good { u.ok() } else { u.danger() }),
@@ -512,19 +535,24 @@ impl Settings {
                                         strv(&l["peer"])
                                     ))
                                 };
-                                r.child(format!(
-                                    "{} · {} · {:.2} ms",
-                                    strv(&l["method"]),
-                                    l["code"],
-                                    l["elapsed_ms"].as_f64().unwrap_or_default()
-                                ))
-                                .child(details)
+                                r.child(
+                                    u.small(format!(
+                                        "{} · {} · {:.2} ms",
+                                        strv(&l["method"]),
+                                        l["code"],
+                                        l["elapsed_ms"].as_f64().unwrap_or_default()
+                                    ))
+                                    .mt_2()
+                                    .ml(px(28.)),
+                                )
+                                .child(details.mt_2().ml(px(28.)))
                             }),
                         move |s, _, _| {
                             s.toggle(id.clone());
                             Ok(())
                         },
                     )
+                    .id(row_id)
                     .hover(move |r| r.bg(hover)),
                 );
         }
@@ -557,13 +585,7 @@ impl Settings {
         let warning = self.status_error(d);
         let active = enabled && self.cfg["showNotifications"] != false && warning.is_empty();
         let mut page = col()
-            .child(
-                u.button("‹ 我的触发器", back)
-                    .px_0()
-                    .bg(u.bg())
-                    .w(px(96.))
-                    .mb_3(),
-            )
+            .child(self.mark("接入信息", div().child(u.back_button())))
             .child(
                 row()
                     .flex_wrap()
@@ -571,17 +593,24 @@ impl Settings {
                     .child(self.tag(d))
                     .child(
                         div()
-                            .text_color(if active { u.ok() } else { u.quiet() })
-                            .child(if active {
-                                "● 等待触发"
-                            } else if enabled && !warning.is_empty() {
-                                warning
+                            .text_color(if active {
+                                u.ok()
+                            } else if enabled {
+                                u.status_color(warning)
                             } else {
-                                "Ⅱ 已暂停"
-                            }),
+                                u.quiet()
+                            })
+                            .child(
+                                trigger_state(
+                                    enabled,
+                                    self.cfg["showNotifications"] == false,
+                                    warning,
+                                )
+                                .to_owned(),
+                            ),
                     )
                     .child(
-                        u.button(if enabled { "暂停" } else { "启用" }, move |s, _, _| {
+                        u.button(if enabled { "停用" } else { "启用" }, move |s, _, _| {
                             s.enable(i)
                         }),
                     )
@@ -714,13 +743,16 @@ impl Settings {
         }
         for (id, title) in [("simulate", "模拟触发"), ("recent", "调用记录")] {
             let open = self.expanded.contains(id);
-            let mut panel = u.panel().my_1().child(u.click(
-                row().child(arrow(open)).child(bold(title)),
-                move |s, _, _| {
-                    s.toggle(id.into());
-                    Ok(())
-                },
-            ));
+            let mut panel = u.panel().my_1().child(
+                u.click(
+                    row().rounded_md().child(u.arrow(open)).child(bold(title)),
+                    move |s, _, _| {
+                        s.toggle(id.into());
+                        Ok(())
+                    },
+                )
+                .hover(|r| r.bg(u.tint())),
+            );
             if open && id == "recent" {
                 panel = panel.child(self.records(Some(&d["id"])))
             } else if open {
@@ -779,18 +811,22 @@ impl Settings {
                         row()
                             .mt_3()
                             .child(u.primary(
-                                [
-                                    "模拟 POST",
-                                    "模拟接收组播",
-                                    "模拟发布消息",
-                                    "模拟按下快捷键",
-                                ][t],
-                                move |s, _, _| {
-                                    if s.testing {
+                                if self.testing.is_some() {
+                                    "正在测试…"
+                                } else {
+                                    [
+                                        "模拟 POST",
+                                        "模拟接收组播",
+                                        "模拟发布消息",
+                                        "模拟按下快捷键",
+                                    ][t]
+                                },
+                                move |s, _, cx| {
+                                    if s.testing.is_some() {
                                         return Ok(());
                                     }
                                     let origin = strv(&s.data["origin"]).trim();
-                                    panel::ask(json!([
+                                    let request = json!([
                                         "test",
                                         s.cfg["hooks"][i]["id"],
                                         s.data["payload"],
@@ -799,17 +835,34 @@ impl Settings {
                                         } else {
                                             origin
                                         }
-                                    ]))?;
-                                    s.testing = true;
-                                    s.result = "正在测试…".into();
+                                    ]);
+                                    s.run_test(request, cx);
                                     Ok(())
                                 },
                             ))
-                            .child(u.small("通过本机通知通道测试")),
+                            .child(grow().child(u.small(if t == 3 {
+                                "本机模拟，不实际按下快捷键"
+                            } else {
+                                "仅测试本机通知，不验证外部连接"
+                            }))),
                     )
-                    .child(self.result.clone());
+                    .when(!self.result.is_empty(), |r| {
+                        r.child(
+                            div()
+                                .mt_2()
+                                .p_3()
+                                .rounded_md()
+                                .bg(u.bg())
+                                .text_color(if self.result.starts_with('2') {
+                                    u.ok()
+                                } else {
+                                    u.danger()
+                                })
+                                .child(self.result.clone()),
+                        )
+                    });
             }
-            page = page.child(panel);
+            page = page.child(self.mark(title, panel));
         }
         page.child(
             row()
@@ -818,6 +871,7 @@ impl Settings {
                 .child(
                     u.button("删除", move |s, _, _| {
                         s.check(
+                            "删除触发器",
                             format!("删除「{}」？", strv(&s.cfg["hooks"][i]["name"])),
                             move |s, w, cx| {
                                 let mut v = s.cfg["hooks"].clone();
@@ -835,10 +889,106 @@ impl Settings {
                 })),
         )
     }
+    fn run_test(&mut self, request: Value, cx: &mut Cx) {
+        self.result.clear();
+        self.testing = Some(cx.spawn(async move |weak, cx| {
+            let mut result = cx
+                .background_executor()
+                .spawn(async move { panel::ask(request) })
+                .await;
+            while matches!(result, Ok(Value::Null)) {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                result = cx
+                    .background_executor()
+                    .spawn(async { panel::ask(json!(["test-result"])) })
+                    .await;
+            }
+            let _ = weak.update(cx, |s, cx| {
+                s.testing = None;
+                s.result = result.map_or_else(|e| e, |v| strv(&v).to_owned());
+                s.expanded.insert("simulate".into());
+                s.read_logs(true, cx);
+                cx.notify();
+            });
+        }));
+    }
 }
+fn source_choice(cfg: &Value, t: usize) -> (&'static str, Option<usize>) {
+    let services = &cfg["services"];
+    let enabled = |list: &Value| arr(list).iter().position(|s| s["enabled"] == true);
+    match t {
+        0 if cfg["httpOn"] != true => ("HTTP 已关闭", None),
+        1 if arr(&services["groups"]).is_empty() => ("需添加组播地址", None),
+        1 => match enabled(&services["groups"]) {
+            Some(i) => ("已配置组播地址", Some(i)),
+            None => ("组播已停用", Some(0)),
+        },
+        2 if services["broker"]["on"] != true => match enabled(&services["remotes"]) {
+            Some(i) => ("已配置外部服务器", Some(i)),
+            None => ("需启用或添加服务器", None),
+        },
+        2 => ("内置服务器已启用", None),
+        _ => ("可直接使用", None),
+    }
+}
+
+fn trigger_state(enabled: bool, paused: bool, warning: &str) -> &str {
+    if !enabled {
+        "已停用"
+    } else if !warning.is_empty() {
+        warning
+    } else if paused {
+        "已暂停接收"
+    } else {
+        "● 等待触发"
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn global_resume_does_not_mask_service_or_rule_state() {
+        use super::trigger_state;
+        for paused in [true, false] {
+            assert_eq!(trigger_state(false, paused, "服务已停用"), "已停用");
+            assert_eq!(trigger_state(true, paused, "连接中"), "连接中");
+        }
+        assert_eq!(trigger_state(true, true, ""), "已暂停接收");
+        assert_eq!(trigger_state(true, false, ""), "● 等待触发");
+    }
     use super::{Value, json, payload};
+    #[test]
+    fn new_trigger_prefers_an_enabled_source() {
+        let mut cfg = json!({"httpOn":false,"services":{"broker":{"on":false},"groups":[],"remotes":[{"enabled":false},{"enabled":true}]}});
+        assert_eq!(super::source_choice(&cfg, 0).0, "HTTP 已关闭");
+        assert_eq!(super::source_choice(&cfg, 1).1, None);
+        assert_eq!(super::source_choice(&cfg, 2).1, Some(1));
+        cfg["services"]["groups"] = cfg["services"]["remotes"].clone();
+        cfg["services"]["broker"]["on"] = json!(true);
+        assert_eq!(super::source_choice(&cfg, 1).1, Some(1));
+        assert_eq!(super::source_choice(&cfg, 2).1, None);
+    }
+    #[test]
+    fn detail_ignores_unrelated_updates_without_filtering_shared_history() {
+        let initial = json!([{"id":1,"hook":"a"}]);
+        let other = json!([{"id":2,"hook":"b"},{"id":1,"hook":"a"}]);
+        assert!(super::same_records(&initial, &other, Some(&json!("a"))));
+        assert!(!super::same_records(&initial, &other, Some(&json!("b"))));
+        assert!(!super::same_records(&initial, &other, None));
+    }
+    #[test]
+    fn log_refresh_protects_reading_not_other_sections() {
+        use super::Page;
+        let mut expanded = std::collections::HashSet::from(["recent".to_string()]);
+        assert!(!Page::Detail(0).defer_logs(false, &expanded));
+        assert!(Page::Logs.defer_logs(true, &expanded));
+        expanded.insert("log-19".into());
+        assert!(Page::Logs.defer_logs(false, &expanded));
+        assert!(Page::Detail(0).defer_logs(false, &expanded));
+        assert!(!Page::List.defer_logs(true, &expanded));
+    }
     #[test]
     fn typed_example_omits_empty_fields() {
         let v = json!({"fields":[["a","1",true,"number"],["b","false",true,"boolean"],["empty","",false]]});

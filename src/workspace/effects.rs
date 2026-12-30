@@ -140,35 +140,68 @@ impl Settings {
                 cx.stop_propagation()
             })
     }
-    pub(super) fn slider(&self, track: Track, ratio: f64) -> Div {
+    pub(super) fn slider(&self, track: Track, value: f64) -> Stateful<Div> {
         let u = &self.ui;
-        let ratio = relative(ratio.clamp(0., 1.) as f32);
-        self.draggable(
-            grow().h(px(26.)).flex().items_center().mx(px(10.)).child(
-                div()
-                    .relative()
-                    .h(px(8.))
-                    .w_full()
-                    .rounded_full()
-                    .bg(u.line())
-                    .child(div().h_full().w(ratio).rounded_full().bg(u.accent()))
-                    .child(
-                        div()
-                            .absolute()
-                            .top(-px(4.))
-                            .left(ratio)
-                            .ml(-px(12.))
-                            .h(px(16.))
-                            .w(px(24.))
-                            .bg(white())
-                            .rounded_full()
-                            .shadow_sm()
-                            .border_1()
-                            .border_color(rgba(0x00000018)),
-                    ),
-            ),
-            track,
+        let ratio = relative(value.clamp(0., 1.) as f32);
+        let weak = u.view.clone();
+        u.tab_control(
+            self.draggable(
+                grow().h(px(26.)).flex().items_center().mx(px(10.)).child(
+                    div()
+                        .relative()
+                        .h(px(8.))
+                        .w_full()
+                        .rounded_full()
+                        .bg(u.line())
+                        .child(div().h_full().w(ratio).rounded_full().bg(u.accent()))
+                        .child(
+                            div()
+                                .absolute()
+                                .top(-px(4.))
+                                .left(ratio)
+                                .ml(-px(12.))
+                                .h(px(16.))
+                                .w(px(24.))
+                                .bg(white())
+                                .rounded_full()
+                                .shadow_sm()
+                                .border_1()
+                                .border_color(rgba(0x00000018)),
+                        ),
+                ),
+                track,
+            )
+            .rounded_md(),
         )
+        .on_key_down(move |e, w, cx| {
+            if e.keystroke.modifiers.modified() {
+                return;
+            }
+            let direction = match e.keystroke.key.as_str() {
+                "left" | "down" => -1.,
+                "right" | "up" => 1.,
+                _ => return,
+            };
+            let _ = weak.update(cx, |s, cx| {
+                match track {
+                    Track::Setting(spec) => {
+                        let current = s.data["d"]["cfg"][spec.0].as_f64().unwrap_or(spec.2);
+                        s.update_range(spec, current + direction * spec.4, w, cx);
+                    }
+                    Track::Trim(key) => s.set_time(
+                        key,
+                        (value * s.audio.duration + direction * 0.1).clamp(0., s.audio.duration),
+                        w,
+                        cx,
+                    ),
+                    Track::Seek => s.seek((value + direction * 0.01).clamp(0., 1.)),
+                    Track::Wave => return,
+                }
+                cx.notify();
+            });
+            w.prevent_default();
+            cx.stop_propagation();
+        })
     }
     fn update_range(&mut self, spec: RangeSpec, value: f64, w: &mut Window, cx: &mut Cx) {
         self.set_range(spec, value);
@@ -260,7 +293,15 @@ impl Settings {
         if (1..=3).contains(&n) {
             let cfg = c.clone();
             let line = msg[2].clone();
-            let time = self.start.elapsed().as_secs_f32();
+            let reduced = self.reduced_motion;
+            let time = if reduced {
+                0.
+            } else {
+                self.paused_at
+                    .unwrap_or_else(Instant::now)
+                    .saturating_duration_since(self.start)
+                    .as_secs_f32()
+            };
             let colors = [u.bg(), u.hover()];
             box_ = box_.child(
                 div()
@@ -276,12 +317,21 @@ impl Settings {
                                 if !mask.intersects(&b) {
                                     return;
                                 }
-                                w.request_animation_frame();
+                                if !reduced && w.is_window_active() {
+                                    w.request_animation_frame();
+                                }
                                 if n != 1 {
                                     checker(b, colors, w)
                                 }
                                 if n == 3 {
                                     barrage(b, &cfg, line, time, w, cx)
+                                } else if reduced {
+                                    let ink = color(&cfg[if n == 1 { "edge" } else { "fill" }]);
+                                    w.paint_quad(
+                                        outline(b, ink, BorderStyle::Solid)
+                                            .border_widths(px(4.))
+                                            .corner_radii(px(7.)),
+                                    );
                                 } else {
                                     flash(b, &cfg, n, time, w)
                                 }
@@ -330,7 +380,6 @@ impl Settings {
                         ),
                 )
                 .child(self.labeled("通知标题", "/d/cfg/title"))
-                .child(self.body_form())
                 .child(self.range("seconds")),
             1 => box_
                 .child(self.select_cfg(

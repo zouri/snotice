@@ -4,7 +4,7 @@ use tokio::sync::oneshot;
 
 pub fn config(port: u16) -> Value {
     json!({
-        "defaultEdgeStyle":"sweep","display":"primary","previewSeconds":4,"port":port, "autoLaunchOnLogin":false, "showNotifications":true,
+        "defaultEdgeStyle":"sweep","display":"primary","port":port, "autoLaunchOnLogin":false, "showNotifications":true,
         "showFlash":true, "showBarrage":true, "showSound":true, "showAnimation":true,
         "defaultFlashColor":"#FF0000","defaultFlashDuration":500,
         "defaultFlashEdgeWidth":12,"defaultFlashEdgeOpacity":0.92,"defaultFlashEdgeRepeat":2,

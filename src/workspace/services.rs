@@ -34,7 +34,7 @@ impl Settings {
             .map(|d| strv(&d["name"]))
             .collect()
     }
-    fn toggle_service(&mut self, key: &str, i: Option<usize>) -> Done {
+    pub(super) fn toggle_service(&mut self, key: &str, i: Option<usize>) -> Done {
         if key == "http" {
             return self.save("httpOn", json!(self.cfg["httpOn"] != true));
         }
@@ -60,7 +60,7 @@ impl Settings {
                     .child(u.small(format!(
                         "{}{}",
                         if on {
-                            "运行中"
+                            self.runtime["builtin"].as_str().unwrap_or("等待服务")
                         } else {
                             "已关闭，启用后才能收到消息"
                         },
@@ -95,9 +95,9 @@ impl Settings {
         ] {
             page = page.child(
                 row()
-                    .mt(px(24.))
+                    .mt(px(18.))
                     .mb_1()
-                    .child(grow().child(bold(title).text_size(px(15.))))
+                    .child(grow().child(section_title(title)))
                     .child(
                         u.tool("plus", hint, move |s, w, cx| {
                             s.open_service(key, None, w, cx)
@@ -155,31 +155,48 @@ impl Settings {
         };
         let users = self.service_users(key, id);
         let open = self.expanded.contains(id);
+        let card_id = SharedString::from(format!("service-{key}-{id}"));
         let id = id.to_owned();
         let status = if !on {
             "已关闭"
         } else if key == "http" {
             "运行中"
         } else {
-            self.runtime[&id].as_str().unwrap_or("等待触发器")
+            self.runtime[&id].as_str().unwrap_or(if key == REMOTE {
+                "等待触发器"
+            } else {
+                "等待服务"
+            })
         };
         let header = row()
             .h(px(66.))
-            .gap_4()
+            .gap(px(if self.layout.compact { 8. } else { 16. }))
             .child(
                 u.click(
                     row()
                         .flex_1()
                         .min_w_0()
-                        .child(arrow(open))
-                        .child(u.symbol(source(key), 0, 36.))
+                        .child(u.arrow(open))
+                        .when(!self.layout.compact, |r| {
+                            r.child(u.symbol(source(key), 36.))
+                        })
                         .child(
                             col()
                                 .flex_1()
                                 .child(bold(name).truncate())
-                                .child(u.small(address).font_family("Menlo").truncate()),
+                                .child(u.small(address.clone()).font_family("Menlo").truncate()),
                         )
-                        .child(u.small(format!("{} 个触发器", users.len()))),
+                        .child(
+                            col()
+                                .items_end()
+                                .child(
+                                    u.small(status.to_owned())
+                                        .text_color(u.status_color(status))
+                                        .max_w(px(155.))
+                                        .truncate(),
+                                )
+                                .child(u.small(format!("{} 个触发器", users.len()))),
+                        ),
                     move |s, _, _| {
                         s.toggle(id.clone());
                         Ok(())
@@ -198,7 +215,12 @@ impl Settings {
                     .child(div().w(px(86.)).text_color(u.quiet()).child(label))
                     .child(grow().child(text))
             };
-            let mut more = col().gap_2().pl(px(72.)).pb_4().text_size(px(13.));
+            let mut more = col()
+                .gap_2()
+                .pl(px(if self.layout.compact { 24. } else { 72. }))
+                .pb_4()
+                .text_size(px(13.))
+                .child(info("服务地址", address));
             if key == "broker" {
                 more = more
                     .child(info(
@@ -239,14 +261,18 @@ impl Settings {
             }
             card = card.bg(u.group()).child(
                 more.child(info("状态", status.into()))
-                    .child(info(
-                        "关联触发器",
-                        if users.is_empty() {
-                            "暂无".into()
-                        } else {
-                            users.join("、")
-                        },
-                    ))
+                    .child(
+                        row()
+                            .items_start()
+                            .child(div().w(px(86.)).text_color(u.quiet()).child("关联触发器"))
+                            .child(
+                                grow()
+                                    .when(users.is_empty(), |r| r.child("暂无"))
+                                    .when(!users.is_empty(), |r| {
+                                        r.child(self.reference_links(&users))
+                                    }),
+                            ),
+                    )
                     .child(
                         row().child(
                             u.button("＋ 新建触发器", move |s, w, cx| {
@@ -258,7 +284,7 @@ impl Settings {
             );
         }
         let hover = u.group();
-        div().child(card.id(u.id()).hover(move |r| r.bg(hover)))
+        div().child(card.id(card_id).hover(move |r| r.bg(hover)))
     }
     pub(super) fn open_service(
         &mut self,
@@ -320,24 +346,24 @@ impl Settings {
                 )
             }
         };
+        self.drafts.service = Some(form.clone());
+        self.drafts.error = None;
         self.data["form"] = form;
         self.modal = Some(Modal::Service(key, i));
-        self.focus.focus(w);
         for (field, hint) in fields {
             self.bind(&format!("/form/{field}"), hint, w, cx)
         }
         Ok(())
     }
-    pub(super) fn service_form(&self, key: &'static str, i: Option<usize>) -> Div {
+    pub(super) fn service_form(&self, key: &'static str, i: Option<usize>) -> (Div, Div) {
         let f = &self.data["form"];
         let u = &self.ui;
         let mut form = col().gap_1();
-        let mut buttons = row().justify_end().mt_4();
+        let mut buttons = row().justify_end().flex_none().px_6().pb_5().pt_2();
         match key {
             "http" => {
                 form = form
                     .child(h2("HTTP 设置"))
-                    .child(u.small("修改后，所有 HTTP 触发器都将使用新配置。"))
                     .child(self.labeled("监听地址与端口", "/form/host"))
                     .child(self.labeled("允许访问的 IP / CIDR", "/form/allow"))
             }
@@ -364,15 +390,14 @@ impl Settings {
                             .my_2()
                             .justify_between()
                             .child("用户名和密码认证")
-                            .child(
+                            .child(if lan {
+                                u.switch_track(auth).id(u.id()).opacity(0.6)
+                            } else {
                                 u.switch(auth, move |s, _, _| {
-                                    if !lan {
-                                        s.data["form"]["auth"] = json!(!auth)
-                                    }
+                                    s.data["form"]["auth"] = json!(!auth);
                                     Ok(())
                                 })
-                                .when(lan, |r| r.opacity(0.6)),
-                            ),
+                            }),
                     )
                     .when(lan, |r| {
                         r.child(u.small("局域网模式需要认证，MQTT 连接未加密。"))
@@ -420,6 +445,7 @@ impl Settings {
                             .child(
                                 u.button("删除", move |s, _, _| {
                                     s.check(
+                                        "删除服务",
                                         format!("删除「{}」？", strv(&s.data["form"]["name"])),
                                         move |s, _, _| {
                                             let mut v = s.cfg["services"].clone();
@@ -438,29 +464,53 @@ impl Settings {
                 }
             }
         }
-        form.child(
+        if matches!(key, "http" | "broker") {
+            let count = self.service_users(key, "").len();
+            buttons = buttons.child(grow().child(u.small(format!("影响 {count} 个触发器"))));
+        }
+        (
+            form,
             buttons
-                .child(u.button("取消", |s, _, _| {
-                    s.close_modal();
+                .child(u.button("取消", |s, w, cx| {
+                    s.leave(Leave::Dismiss, w, cx);
                     Ok(())
                 }))
-                .child(u.primary("保存", move |s, _, _| s.commit_service(key, i))),
+                .child(u.primary("保存", move |s, w, cx| s.submit_service(key, i, w, cx))),
         )
     }
-    pub(super) fn commit_service(&mut self, key: &str, i: Option<usize>) -> Done {
+    pub(super) fn submit_service(
+        &mut self,
+        key: &str,
+        i: Option<usize>,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Done {
+        let mut path = "/form/address";
+        match self.commit_service(key, i, &mut path) {
+            Ok(()) => Ok(()),
+            Err(e) => self.invalid(path, e, w, cx),
+        }
+    }
+    fn commit_service(&mut self, key: &str, i: Option<usize>, path: &mut &'static str) -> Done {
         let f = &self.data["form"];
         let mut v = self.cfg["services"].clone();
         if key == "http" {
+            *path = "/form/host";
             let host = strv(&f["host"]).trim();
             let rules = strv(&f["allow"]).trim();
             let addr = host
                 .parse::<std::net::SocketAddrV4>()
-                .map_err(|_| "请检查 IPv4 地址、端口和白名单")?;
+                .map_err(|_| "请填写 IPv4 地址和端口，例如 127.0.0.1:38761")?;
             if addr.port() == 0 || v["broker"]["port"] == addr.port() {
                 return Err("HTTP 端口无效或已分配给 MQTT 服务".into());
             }
+            *path = "/form/allow";
+            crate::server::rules(rules)
+                .map_err(|_| "请填写有效的 IP 或 CIDR，多个地址用逗号分隔")?;
+            *path = "/form/host";
             self.cfg = prefs::update_network(host, rules)?;
         } else if key == "broker" {
+            *path = "/form/port";
             let mut b = f.clone();
             let port = b["port"]
                 .as_u64()
@@ -476,6 +526,14 @@ impl Settings {
                 b["user"] = json!(strv(&b["user"]).trim());
                 if b["password"] == "" {
                     b["password"] = v[key]["password"].clone()
+                }
+                if !(1..=128).contains(&strv(&b["user"]).len()) {
+                    *path = "/form/user";
+                    return Err("请填写用户名（最多 128 字节）".into());
+                }
+                if !(8..=256).contains(&strv(&b["password"]).len()) {
+                    *path = "/form/password";
+                    return Err("密码长度应为 8 至 256 字节".into());
                 }
             } else {
                 for k in ["user", "password"] {
@@ -494,6 +552,7 @@ impl Settings {
                     .enumerate()
                     .any(|(j, v)| Some(j) != i && v["name"] == name)
             {
+                *path = "/form/name";
                 return Err("请输入不重复的名称".into());
             }
             let mut item = i
@@ -501,6 +560,7 @@ impl Settings {
                 .unwrap_or_else(|| json!({"id":uid(),"enabled":true}));
             item["name"] = json!(name);
             if key == GROUP {
+                crate::triggers::group_address(addr)?;
                 item["address"] = json!(addr);
                 item["rule"] = json!(
                     strv(&f["rule"])
@@ -510,7 +570,13 @@ impl Settings {
                         .join(",")
                 );
             } else {
-                item["address"] = json!(remote_address(addr))
+                item["address"] = json!(remote_address(addr));
+                crate::triggers::broker(strv(&item["address"]))?;
+            }
+            if key == GROUP {
+                *path = "/form/rule";
+                crate::triggers::validate_group(addr, strv(&item["rule"]))?;
+                *path = "/form/address";
             }
             let id = item["id"].clone();
             if let Some(i) = i {

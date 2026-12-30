@@ -34,13 +34,24 @@ pub struct RequestLog {
     pub path: String,
     pub elapsed_ms: f64,
 }
-pub static LOG: Mutex<VecDeque<RequestLog>> = Mutex::new(VecDeque::new());
+#[derive(serde::Serialize)]
+pub struct LoggedRequest {
+    id: u64,
+    #[serde(flatten)]
+    pub request: RequestLog,
+}
+pub static LOG: Mutex<VecDeque<LoggedRequest>> = Mutex::new(VecDeque::new());
 pub fn record(entry: RequestLog) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
     let mut log = LOG.lock().unwrap();
     if log.len() == 1000 {
         log.pop_back();
     }
-    log.push_front(entry);
+    log.push_front(LoggedRequest {
+        id: NEXT.fetch_add(1, Ordering::Relaxed),
+        request: entry,
+    });
 }
 unsafe extern "C" {
     pub fn login_item(change: i32) -> i32;
@@ -65,7 +76,6 @@ fn valid(key: &str, v: &Value) -> bool {
         "showFlash" | "showSound" | "showBarrage" | "showAnimation" => v.is_boolean(),
         "defaultEdgeStyle" => STYLES.contains(&v.as_str().unwrap_or("")),
         "display" => DISPLAYS.contains(&v.as_str().unwrap_or("")),
-        "previewSeconds" => matches!(v.as_u64(), Some(2 | 4 | 8)),
         "bind" => v
             .as_str()
             .is_some_and(|s| s.parse::<std::net::SocketAddr>().is_ok()),
@@ -84,8 +94,8 @@ fn read(path: &Path) -> Result<Value, String> {
     };
     let raw: Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
     for (k, v) in raw.as_object().ok_or("Expected settings object")? {
-        // Ignore retired standalone listeners; the next save drops their settings.
-        if matches!(k.as_str(), "multicast" | "mqtt") {
+        // Ignore retired settings; the next save drops them.
+        if matches!(k.as_str(), "multicast" | "mqtt" | "previewSeconds") {
             continue;
         }
         if !valid(k, v) {
@@ -196,6 +206,7 @@ fn roundtrip() {
     let mut legacy = v.clone();
     legacy["mqtt"] = json!({"enabled":true});
     legacy["multicast"] = json!({"enabled":true});
+    legacy["previewSeconds"] = json!(4);
     write(&p, &legacy).unwrap();
     assert_eq!(read(&p).unwrap(), v);
     v["allow"] = json!("");

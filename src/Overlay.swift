@@ -221,12 +221,9 @@ public func deliver(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ context: UIn
   }
 }
 
-// All entry points and delayed cleanup run on the AppKit main thread.
-@_cdecl("show_native")
-public func showNative(_ kind: Int32, _ bytes: UnsafePointer<UInt8>, _ length: Int, _ seconds: Double) {
-  precondition(Thread.isMainThread)
-  guard let n = try? JSONDecoder().decode(Notice.self, from: Data(bytes: bytes, count: length)) else { return }
-  NativeOverlay.shared.show(kind, kind == 2 ? seconds / Double(n.edgeRepeat ?? 2) : seconds, notice: n)
+@_cdecl("snotice_reduce_motion")
+func reduceMotion() -> Int32 {
+  NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
 }
 
 @_cdecl("stop_effects")
@@ -241,12 +238,34 @@ func stopEffects() {
   }
 }
 
+struct ReducedOverlay {
+  let frame: NSRect
+  let lifetime: Double
+
+  init(kind: Int32, seconds: Double, screen: NSRect, visible: NSRect) {
+    if kind < 3 {
+      frame = screen
+      lifetime = min(5, max(1, seconds))
+    } else {
+      let width = min(480, max(1, visible.width - 32))
+      let y = kind == 3 ? visible.maxY - 100 : visible.minY + 20
+      frame = NSRect(x: visible.midX - width / 2, y: y, width: width, height: 80)
+      lifetime = min(8, max(4, seconds))
+    }
+  }
+}
+
 private final class NativeOverlay {
   static let shared = NativeOverlay()
   private var outputs = [Int32: [ScreenOverlay]]()
   private init() {
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
       object: nil, queue: .main) { [weak self] _ in self?.reset() }
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+      object: nil, queue: .main) { [weak self] _ in
+        if reduceMotion() != 0 { self?.reset() }
+      }
   }
 
   func reset() {
@@ -324,10 +343,15 @@ private final class ScreenOverlay {
   func show(_ kind: Int32, _ seconds: Double, _ screen: NSScreen, _ notice: Notice, _ video: URL?) {
     var frame = screen.frame
     var lifetime = seconds
+    let reduced = reduceMotion() != 0
     let fontSize = max(1, min(180, notice.barrageFontSize ?? 30))
     let rows = notice.barrageRepeat ?? 1
     let rowHeight = min(frame.height / CGFloat(rows), max(72, ceil(fontSize * 1.5) + 24))
-    if video != nil {
+    if reduced {
+      let layout = ReducedOverlay(kind: kind, seconds: seconds, screen: frame, visible: screen.visibleFrame)
+      frame = layout.frame
+      lifetime = layout.lifetime
+    } else if video != nil {
       // The final bounds depend on the movie's presentation size, available asynchronously.
       frame = NSRect(origin: screen.visibleFrame.origin, size: NSSize(width: 1, height: 1))
     } else if kind == 3 {
@@ -364,7 +388,32 @@ private final class ScreenOverlay {
     window.contentView = container
     window.hidesOnDeactivate = false
     panel = window
-    if let video {
+    if reduced {
+      // Keep the channel and its content without starting a player or a CA animation.
+      if kind < 3 {
+        let border = CALayer()
+        border.frame = container.bounds.insetBy(dx: kind == 1 ? 0 : 5, dy: kind == 1 ? 0 : 5)
+        border.borderColor = parseColor(notice.flashColor ?? "#19DFC0").cgColor
+        border.borderWidth = 4
+        border.opacity = 0.85
+        container.layer?.addSublayer(border)
+      } else {
+        container.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.94).cgColor
+        container.layer?.cornerRadius = 12
+        let text = notice.message.isEmpty ? notice.title : notice.message
+        let label = NSTextField(wrappingLabelWithString: text.isEmpty ? "SNotice" : text)
+        label.font = .systemFont(ofSize: 17, weight: .medium)
+        label.textColor = .white
+        label.alignment = .center
+        label.maximumNumberOfLines = 3
+        label.lineBreakMode = .byTruncatingTail
+        let width = max(1, frame.width - 32)
+        let bounds = NSRect(x: 0, y: 0, width: width, height: 68)
+        let height = min(68, ceil(label.cell?.cellSize(forBounds: bounds).height ?? 68))
+        label.frame = NSRect(x: 16, y: (frame.height - height) / 2, width: width, height: height)
+        container.addSubview(label)
+      }
+    } else if let video {
       let rate = Float(min(200, max(50, notice.animationSpeed ?? 100)) / 100)
       playsRemaining = min(10, max(1, notice.animationRepeat ?? 1))
       let interval = min(10, max(0, notice.animationInterval ?? 0))
@@ -421,7 +470,7 @@ private final class ScreenOverlay {
         lifetime = max(lifetime, rowLifetime)
       }
     }
-    if video == nil { window.orderFrontRegardless() }
+    if reduced || video == nil { window.orderFrontRegardless() }
     DispatchQueue.main.asyncAfter(deadline: .now() + lifetime) { [weak self, weak window] in
       guard let self, let window, self.panel === window else { return }
       self.clear()

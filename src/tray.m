@@ -46,14 +46,23 @@ void panel_appearance(int mode) {
 }
 static NSStatusItem *status;
 extern int tray_state(int tag);
+void refresh_tray(void) {
+    BOOL paused = !tray_state(14);
+    if (status.button.image) {
+        status.button.imagePosition = NSImageLeading;
+        status.button.title = paused ? @"Ⅱ" : @"";
+    } else {
+        status.button.title = paused ? @"SN Ⅱ" : @"SN";
+    }
+    status.button.toolTip = paused ? @"SNotice · 已暂停接收" : @"SNotice";
+}
 @interface NoticeMenu : NSObject <NSMenuDelegate>
 @end
 @implementation NoticeMenu
 // Resolve dynamic titles before AppKit measures and positions the menu.
 - (void)menuNeedsUpdate:(NSMenu *)menu {
-    [menu itemWithTag:14].title = tray_state(14) ? @"暂停全部触发器" : @"恢复接收";
+    [menu itemWithTag:14].title = tray_state(14) ? @"暂停接收" : @"恢复接收";
     [menu itemWithTag:15].title = tray_state(15) ? @"静音" : @"恢复声音";
-    [menu itemWithTag:1].title = [NSString stringWithFormat:@"我的触发器 (%d)…", tray_state(1)];
 }
 - (void)selectItem:(NSMenuItem *)item {
     command((int)item.tag);
@@ -76,9 +85,9 @@ void install(void) {
     status.button.toolTip = @"SNotice";
     NSMenu *menu = [NSMenu new];
     menu.delegate = target;
-    for (NSArray *entry in @[@[@1,@"我的触发器 (0)…"],@[@6,@"请求日志…"],@[@17,@"通用设置…"],
-                            @[],@[@14,@"暂停全部触发器"],@[@15,@"静音"],
-                            @[],@[@2,@"边缘流光"],@[@3,@"弹幕"],@[],@[@4,@"退出 SNotice"]]) {
+    for (NSArray *entry in @[@[@1,@"设置…"],@[],
+                            @[@14,@"暂停接收"],@[@15,@"静音"],
+                            @[],@[@19,@"退出 SNotice"]]) {
         if (!entry.count) { [menu addItem:NSMenuItem.separatorItem]; continue; }
         NSMenuItem *item = [menu addItemWithTitle:entry[1] action:@selector(selectItem:) keyEquivalent:@""];
         item.tag = [entry[0] integerValue];

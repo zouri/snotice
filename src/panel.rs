@@ -183,7 +183,6 @@ pub fn can_save(key: &str) -> bool {
             | "showBarrage"
             | "showAnimation"
             | "display"
-            | "previewSeconds"
     )
 }
 
@@ -289,6 +288,9 @@ fn respond(request: Value) -> Value {
             if let Err(e) = result {
                 return json!({"error":e});
             }
+            if key == "showNotifications" {
+                command(18);
+            }
             prefs::current()
         }
         Some("login") => {
@@ -355,6 +357,11 @@ impl Panel {
         });
         Ok(())
     }
+    pub fn request_quit(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|tx| tx.send(Event::Tag(19)).is_ok())
+    }
     pub fn refresh_status(&self) {
         if let Some(tx) = &self.0 {
             let _ = tx.send(Event::Tag(7));
@@ -390,7 +397,12 @@ mod tests {
         };
         prefs::record(entry.clone());
         let rows = respond(json!(["logs", false]));
-        assert!(rows["value"].as_array().unwrap().contains(&json!(entry)));
+        let id = rows["value"][0]["id"].as_u64().unwrap();
+        prefs::record(entry);
+        let rows = respond(json!(["logs", false]));
+        assert_ne!(rows["value"][0]["id"], id);
+        assert_eq!(rows["value"][1]["id"], id);
+        assert_eq!(rows["value"][1]["code"], 403);
         assert_eq!(respond(json!(["logs", true]))["value"], json!([]));
     }
 }

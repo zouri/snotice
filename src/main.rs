@@ -7,7 +7,7 @@ use gpui::{prelude::*, *};
 use std::sync::OnceLock;
 unsafe extern "C" {
     fn install();
-    fn show_native(kind: i32, bytes: *const u8, len: usize, seconds: f64);
+    fn refresh_tray();
 }
 
 static EVENTS: OnceLock<async_channel::Sender<i32>> = OnceLock::new();
@@ -29,26 +29,7 @@ pub extern "C" fn tray_state(tag: i32) -> i32 {
     match tag {
         14 => i32::from(c["showNotifications"] == true),
         15 => i32::from(c["showSound"] == true),
-        _ => c["hooks"].as_array().map_or(0, |a| a.len() as i32),
-    }
-}
-
-fn preview(tag: i32) {
-    let config = prefs::current();
-    let category = if tag == 2 { "flash_edge" } else { "barrage" };
-    let input = serde_json::json!({
-        "title":"SNotice", "message":"SNotice   ·   构建完成", "category":category
-    });
-    if let Ok(mut notice) = notification::normalize(&input, &config) {
-        let mut seconds = config["previewSeconds"].as_f64().unwrap();
-        if tag == 2 {
-            let cycle = notice["flashDuration"].as_f64().unwrap() / 1000.;
-            let repeats = (seconds / cycle).round().max(1.) as u32;
-            notice["edgeRepeat"] = serde_json::json!(repeats);
-            seconds = cycle * f64::from(repeats);
-        }
-        let bytes = notice.to_string();
-        unsafe { show_native(tag, bytes.as_ptr(), bytes.len(), seconds) }
+        _ => 0,
     }
 }
 
@@ -69,6 +50,9 @@ fn main() {
                 eprintln!("SNotice startup failed: {error}");
                 std::process::exit(1);
             }
+            if !child {
+                unsafe { refresh_tray() }
+            }
             if child {
                 gpui_component::init(cx);
                 workspace::appearance();
@@ -80,6 +64,24 @@ fn main() {
                 while let Ok(tag) = rx.recv().await {
                     if cx
                         .update(|cx| match tag {
+                            18 if !child => unsafe { refresh_tray() },
+                            19 if !child => {
+                                if !panel_process.request_quit() {
+                                    cx.quit();
+                                }
+                            }
+                            19 if child => {
+                                if let Some(handle) = settings {
+                                    cx.activate(true);
+                                    let _ = handle.update(cx, |root, w, cx| {
+                                        w.activate_window();
+                                        Settings::view(root)
+                                            .update(cx, |s, cx| s.request_quit(w, cx));
+                                    });
+                                } else {
+                                    let _ = panel::ask(serde_json::json!(["quit"]));
+                                }
+                            }
                             14 | 15 if !child => {
                                 let key = if tag == 14 {
                                     "showNotifications"
@@ -91,6 +93,7 @@ fn main() {
                                 {
                                     eprintln!("tray: {e}")
                                 } else {
+                                    unsafe { refresh_tray() }
                                     panel_process.refresh_settings()
                                 }
                             }
@@ -101,8 +104,8 @@ fn main() {
                                     prefs::sync_child(c);
                                 }
                                 if let Some(handle) = settings {
-                                    let _ = handle.update(cx, |root, _, cx| {
-                                        Settings::view(root).update(cx, |s, cx| s.refresh(cx));
+                                    let _ = handle.update(cx, |root, w, cx| {
+                                        Settings::view(root).update(cx, |s, cx| s.refresh(w, cx));
                                     });
                                 }
                             }
@@ -117,7 +120,7 @@ fn main() {
                                 if settings.is_some_and(|s| {
                                     s.update(cx, |root, w, cx| {
                                         Settings::view(root)
-                                            .update(cx, |s, cx| s.navigate(page, w, cx));
+                                            .update(cx, |s, cx| s.show_page(page, w, cx));
                                         w.activate_window()
                                     })
                                     .is_ok()
@@ -153,7 +156,6 @@ fn main() {
                                     .unwrap(),
                                 );
                             }
-                            2 | 3 if !child => preview(tag),
                             12 if !child => panel_process.refresh_status(),
                             4 => cx.quit(),
                             256.. if !child => hotkeys::fire(tag),

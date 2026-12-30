@@ -355,7 +355,7 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .any(|e| e.hook.as_deref() == Some("local-test") && e.code == 400)
+            .any(|e| e.request.hook.as_deref() == Some("local-test") && e.request.code == 400)
         {
             assert!(
                 start.elapsed() < timeout,
