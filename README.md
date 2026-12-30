@@ -17,12 +17,12 @@ open dist/SNotice.app
 
 ## 接口
 
-默认监听 `127.0.0.1:8642`。端口被占用时启动失败，请先退出占用端口的实例。
+默认监听 `127.0.0.1:38761`。端口被占用时启动失败，请先退出占用端口的实例。
 
 ```sh
-curl http://127.0.0.1:8642/api/status
+curl http://127.0.0.1:38761/api/status
 # 将 ID 换成已创建的 HTTP 触发器编号，字段需与触发器定义一致
-curl http://127.0.0.1:8642/api/hooks/ID -H 'Content-Type: application/json' \
+curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
   -d '{"project":"SNotice","version":"1.2.0"}'
 ```
 
@@ -72,7 +72,7 @@ curl http://127.0.0.1:8642/api/hooks/ID -H 'Content-Type: application/json' \
 退出应用后可在 JSON 中设置 `bind` 和 `allow`，例如：
 
 ```json
-{"bind":"127.0.0.1:8642","allow":"127.0.0.1,::1"}
+{"bind":"127.0.0.1:38761","allow":"127.0.0.1,::1"}
 ```
 
 可用 SNOTICE_CONFIG 指定独立配置文件。SNOTICE_BIND、SNOTICE_ALLOW、SNOTICE_SOUND、SNOTICE_FLASH、SNOTICE_BARRAGE 仅覆盖当次运行。白名单为逗号分隔的 IP 或 CIDR，按 TCP 对端校验。服务没有 TLS 或令牌认证，不要直接暴露公网。

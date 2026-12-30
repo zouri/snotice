@@ -271,7 +271,7 @@ impl Settings {
         let (form, fields) = match key {
             "http" => (
                 json!({"host":self.cfg["bind"],"allow":self.cfg["allow"]}),
-                vec![("host", "127.0.0.1:8642"), ("allow", "127.0.0.1")],
+                vec![("host", "127.0.0.1:38761"), ("allow", "127.0.0.1")],
             ),
             "broker" => {
                 let b = &services["broker"];

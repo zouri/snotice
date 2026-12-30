@@ -74,7 +74,7 @@ fn valid(key: &str, v: &Value) -> bool {
     }
 }
 fn read(path: &Path) -> Result<Value, String> {
-    let mut saved = json!({"bind":"127.0.0.1:8642","allow":"127.0.0.1,::1","hooks":[]});
+    let mut saved = json!({"bind":"127.0.0.1:38761","allow":"127.0.0.1,::1","hooks":[]});
     saved["httpOn"] = json!(true);
     saved["services"] = crate::triggers::service_defaults();
     let data = match fs::read(path) {
