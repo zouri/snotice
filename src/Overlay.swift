@@ -170,7 +170,7 @@ func previewCustomTone(_ file: UnsafePointer<CChar>?, _ volume: Double, _ start:
     previewTone?.stop()
     previewTone = nil
     guard let name else { return 0 }
-    guard let tone = TonePlayback("custom:" + name, volume: volume, selection: start < 0 ? nil : [start, end]),
+    guard let tone = TonePlayback(name, volume: volume, selection: start < 0 ? nil : [start, end]),
           tone.play() else { return -1 }
     previewTone = tone
     return tone.duration

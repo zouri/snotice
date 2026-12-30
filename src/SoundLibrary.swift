@@ -82,24 +82,24 @@ enum SoundLibrary {
     let result = data.withUnsafeBytes { setxattr(path, clipKey, $0.baseAddress, data.count, 0, XATTR_NOFOLLOW) }
     if result != 0 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
   }
-  static func displayName(_ file: String) -> String {
+  static func displayName(_ file: String, in directory: URL = custom) -> String {
     var bytes = [UInt8](repeating: 0, count: 1024)
-    let size = getxattr(custom.appendingPathComponent(file).path, nameKey, &bytes, 1024, 0, XATTR_NOFOLLOW)
+    let size = getxattr(directory.appendingPathComponent(file).path, nameKey, &bytes, 1024, 0, XATTR_NOFOLLOW)
     return size > 0 ? String(decoding: bytes.prefix(size), as: UTF8.self) : file
   }
 
-  static func rename(_ file: String, to name: String) throws {
-    let files = files(in: custom)
+  static func rename(_ file: String, to name: String, in directory: URL = custom) throws {
+    let files = directory == custom ? files(in: custom) : AnimationLibrary.files()
     let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard files.contains(file), !label.isEmpty, label.utf8.count <= 1024,
           !label.contains("/"), !label.contains(where: { $0.isNewline }) else {
-      throw NSError(domain: "SNotice", code: 3, userInfo: [NSLocalizedDescriptionKey: "提示音名称无效"])
+      throw NSError(domain: "SNotice", code: 3, userInfo: [NSLocalizedDescriptionKey: "素材名称无效"])
     }
-    guard !files.contains(where: { $0 != file && displayName($0).caseInsensitiveCompare(label) == .orderedSame }) else {
-      throw NSError(domain: "SNotice", code: 4, userInfo: [NSLocalizedDescriptionKey: "已有同名提示音"])
+    guard !files.contains(where: { $0 != file && displayName($0, in: directory).caseInsensitiveCompare(label) == .orderedSame }) else {
+      throw NSError(domain: "SNotice", code: 4, userInfo: [NSLocalizedDescriptionKey: "已有同名素材"])
     }
     let result = label.withCString {
-      setxattr(custom.appendingPathComponent(file).path, nameKey, $0, label.utf8.count, 0, XATTR_NOFOLLOW)
+      setxattr(directory.appendingPathComponent(file).path, nameKey, $0, label.utf8.count, 0, XATTR_NOFOLLOW)
     }
     if result != 0 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
   }
@@ -139,7 +139,36 @@ func soundRequest(_ bytes: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
   guard let args = try? JSONSerialization.jsonObject(with: Data(String(cString: bytes).utf8)) as? [Any],
         let op = args.first as? String else { return nil }
   do {
-    if op == "animation-files" { return reply(["value": AnimationLibrary.files()]) }
+    if op == "animation-files" {
+      let files = AnimationLibrary.files()
+      let names = Dictionary(uniqueKeysWithValues: files.map { ($0, SoundLibrary.displayName($0, in: AnimationLibrary.custom)) })
+      return reply(["value": ["custom": files, "names": names] as [String: Any]])
+    }
+    if op == "animation-info", let id = args.last as? String, let url = AnimationLibrary.resolve(id) {
+      let movie = AnimationLibrary.asset(url)
+      guard let video = movie.tracks(withMediaType: .video).first, movie.duration.seconds.isFinite else {
+        return reply(["error": "无法读取动画"])
+      }
+      let size = video.naturalSize.applying(video.preferredTransform)
+      let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+      let info = String(format: "%.1f 秒 · %.0f × %.0f · %@", movie.duration.seconds, abs(size.width),
+                        abs(size.height), ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+      return reply(["value": info])
+    }
+    if op == "animation-rename" || op == "animation-delete" || op == "animation-reveal" {
+      guard args.count >= 2, let file = args[1] as? String,
+            let url = AnimationLibrary.resolve("custom:" + file) else {
+        return reply(["error": "自定义动画不存在"])
+      }
+      if op == "animation-rename" {
+        try SoundLibrary.rename(file, to: args.last as? String ?? "", in: AnimationLibrary.custom)
+      } else if op == "animation-delete" {
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+      } else {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+      }
+      return reply(["value": true])
+    }
     if op == "animation-credits" {
       let url = AnimationLibrary.builtins.appendingPathComponent("CREDITS.txt")
       guard NSWorkspace.shared.open(url) else { return reply(["error": "无法打开动画素材授权说明"]) }
@@ -175,6 +204,7 @@ func soundRequest(_ bytes: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
       return reply(["error": "自定义提示音不存在"])
     }
     switch op {
+    case "reveal": NSWorkspace.shared.activateFileViewerSelecting([SoundLibrary.custom.appendingPathComponent(file)])
     case "waveform": return reply(["value": try SoundLibrary.waveform(file)])
     case "trim": try SoundLibrary.saveClip(file, times: args.last as? [Double] ?? [])
     case "rename": try SoundLibrary.rename(file, to: args.last as? String ?? "")

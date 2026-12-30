@@ -45,16 +45,15 @@ impl Settings {
                     .child(logo())
                     .child(bold("SNotice").text_size(px(if small { 17. } else { 19. }))),
             );
-        for (i, (label, page)) in [
-            ("触发器", Page::List),
-            ("请求日志", Page::Logs),
-            ("通用设置", Page::General),
-            ("服务设置", Page::Services),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (i, label, page) in [
+            (0, "触发器", Page::List),
+            (1, "请求日志", Page::Logs),
+            (4, "素材管理", Page::Library(MediaTab::Sounds)),
+            (2, "通用设置", Page::General),
+            (3, "服务设置", Page::Services),
+        ] {
             let active = page == self.page
+                || i == 4 && matches!(self.page, Page::Library(_))
                 || i == 0 && matches!(self.page, Page::Edit(_) | Page::Detail(_) | Page::Pick);
             side = side.child(
                 u.click(

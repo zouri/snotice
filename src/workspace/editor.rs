@@ -482,7 +482,7 @@ impl Settings {
         }
         if arr(&rule["fx"]).contains(&json!(5))
             && let Some(file) = strv(&rule["cfg"]["animation"]).strip_prefix("custom:")
-            && !arr(&media(json!(["animation-files"]))?)
+            && !arr(&media(json!(["animation-files"]))?["custom"])
                 .iter()
                 .any(|v| v == file)
         {

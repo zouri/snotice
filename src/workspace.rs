@@ -21,6 +21,7 @@ mod controls;
 mod editor;
 mod effects;
 mod icons;
+mod library;
 mod pages;
 mod services;
 mod sounds;
@@ -68,12 +69,18 @@ pub fn appearance() {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     List,
+    Library(MediaTab),
     Logs,
     General,
     Services,
     Pick,
     Edit(Option<usize>),
     Detail(usize),
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MediaTab {
+    Sounds,
+    Animations,
 }
 impl Page {
     pub fn from_tag(tag: i32) -> Self {
@@ -115,6 +122,7 @@ pub struct Settings {
     recording: bool,
     audio: Audio,
     animations: Value,
+    library: library::Library,
     animation_preview: Option<animations::Preview>,
     fonts: Value,
     start: Instant,
@@ -146,6 +154,7 @@ impl Settings {
             recording: false,
             audio: Audio::default(),
             animations: Value::Null,
+            library: Default::default(),
             animation_preview: None,
             fonts: Value::Null,
             start: Instant::now(),
@@ -216,6 +225,9 @@ impl Settings {
         cx.notify()
     }
     pub fn navigate(&mut self, page: Page, w: &mut Window, cx: &mut Cx) {
+        if matches!(self.page, Page::Library(_)) {
+            self.library.clear(w);
+        }
         self.close_modal();
         self.page = page;
         self.scroll = ScrollHandle::new();
@@ -236,12 +248,17 @@ impl Settings {
         match page {
             Page::List => self.bind("/search", "搜索触发器", w, cx),
             Page::Detail(i) => self.init_detail(i, w, cx),
+            Page::Library(tab) => {
+                if let Err(e) = self.load_library(tab, cx) {
+                    self.note(e);
+                }
+            }
             _ => {}
         }
         cx.notify();
     }
     fn close_modal(&mut self) {
-        if self.modal == Some(Modal::Sounds) {
+        if self.modal == Some(Modal::Sounds) || self.page == Page::Library(MediaTab::Sounds) {
             self.stop_audio()
         }
         self.modal = None;
@@ -346,6 +363,7 @@ impl Render for Settings {
         let padding = if small { 18. } else { 26. };
         let body = match self.page {
             Page::List => self.list(),
+            Page::Library(tab) => self.library_page(tab),
             Page::General => self.general(),
             Page::Logs => self.history(),
             Page::Pick => self.pick(),

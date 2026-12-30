@@ -10,6 +10,7 @@ unsafe extern "C" {
     fn animation_screen_aspect(cursor: bool) -> f64;
     fn animation_frames(
         id: *const c_char,
+        poster: bool,
         context: *mut c_void,
         receive: extern "C" fn(*mut c_void, *const u8, usize, usize) -> bool,
     ) -> f64;
@@ -61,7 +62,12 @@ extern "C" fn receive_frame(
     true
 }
 
-fn load_clip(id: &str, owner: Weak<str>) -> Option<Clip> {
+pub(super) fn poster(id: &str) -> Option<Arc<RenderImage>> {
+    let owner: Arc<str> = id.into();
+    load_clip(id, Arc::downgrade(&owner), true).map(|clip| clip.frames)
+}
+
+fn load_clip(id: &str, owner: Weak<str>, poster: bool) -> Option<Clip> {
     let id = CString::new(id).ok()?;
     let mut decoder = Decoder {
         owner,
@@ -70,6 +76,7 @@ fn load_clip(id: &str, owner: Weak<str>) -> Option<Clip> {
     let duration = unsafe {
         animation_frames(
             id.as_ptr(),
+            poster,
             (&mut decoder as *mut Decoder).cast(),
             receive_frame,
         )
@@ -257,7 +264,7 @@ impl Settings {
         let read = cx.background_executor().spawn({
             let file = selected.to_owned();
             let owner = token.clone();
-            async move { load_clip(&file, owner) }
+            async move { load_clip(&file, owner, false) }
         });
         cx.spawn(async move |weak, cx| {
             let clip = read.await;
@@ -496,8 +503,9 @@ impl Settings {
                 .when(!active, |tile| tile.hover(move |tile| tile.bg(hover))),
             );
         }
-        for name in arr(&self.animations).iter().map(strv) {
-            choices.push((format!("custom:{name}"), format!("自定义 · {name}")));
+        for file in arr(&self.animations["custom"]).iter().map(strv) {
+            let name = strv(&self.animations["names"][file]);
+            choices.push((format!("custom:{file}"), format!("自定义 · {name}")));
         }
         if !choices.iter().any(|(id, _)| id == selected) {
             choices.push((selected.to_owned(), format!("{selected}（文件缺失）")));
@@ -514,7 +522,7 @@ impl Settings {
                 )
                 .child(
                     u.button("导入透明视频…", |s, _, cx| {
-                        let rx = sounds::import_animation();
+                        let rx = sounds::pick(MediaTab::Animations, None);
                         // A background import may finish after switching to another draft.
                         let draft = s.inputs["/d/name"].entity_id();
                         cx.spawn(async move |weak, cx| {

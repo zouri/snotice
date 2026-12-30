@@ -10,13 +10,30 @@ unsafe extern "C" {
         callback: extern "C" fn(*mut c_void, bool, *const c_char),
     );
     fn animation_import(
+        replacement: *const c_char,
         context: *mut c_void,
         callback: extern "C" fn(*mut c_void, bool, *const c_char),
     );
 }
-pub(super) fn import_animation() -> async_channel::Receiver<(bool, String)> {
+pub(super) fn pick(
+    tab: MediaTab,
+    replacement: Option<&str>,
+) -> async_channel::Receiver<(bool, String)> {
     let (tx, rx) = async_channel::bounded::<(bool, String)>(1);
-    unsafe { animation_import(Box::into_raw(Box::new(tx)).cast(), imported) }
+    let context = Box::into_raw(Box::new(tx)).cast();
+    match tab {
+        MediaTab::Sounds => unsafe { sound_import(context, imported) },
+        MediaTab::Animations => {
+            let file = replacement.map(|s| CString::new(s).unwrap());
+            unsafe {
+                animation_import(
+                    file.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+                    context,
+                    imported,
+                )
+            }
+        }
+    }
     rx
 }
 type Import = async_channel::Sender<(bool, String)>;
@@ -127,7 +144,7 @@ impl Settings {
                 self.audio.playing.clear()
             } else {
                 self.audio.position = pos;
-                if self.audio.trim == self.audio.playing
+                if self.audio.playing.strip_prefix("custom:") == Some(self.audio.trim.as_str())
                     && self.audio.follow
                     && self.audio.zoom > 1.
                     && self.drag.is_none()
@@ -181,8 +198,7 @@ impl Settings {
             .child(
                 u.button("导入音频…", |s, _, cx| {
                     s.audio.pending = None;
-                    let (tx, rx) = async_channel::bounded::<(bool, String)>(1);
-                    unsafe { sound_import(Box::into_raw(Box::new(tx)).cast(), imported) }
+                    let rx = pick(MediaTab::Sounds, None);
                     cx.spawn(async move |weak, cx| {
                         let Ok((success, file)) = rx.recv().await else {
                             return;
@@ -240,10 +256,7 @@ impl Settings {
     }
     fn remove_sound(&mut self, f: &str) -> Done {
         let tone = format!("custom:{f}");
-        if arr(&self.cfg["hooks"])
-            .iter()
-            .any(|d| d["cfg"]["tone"] == tone)
-        {
+        if !library::references(&self.cfg["hooks"], "tone", &tone).is_empty() {
             return Err("请先为使用此音频的触发器更换提示音并保存。".into());
         }
         self.stop_audio();
@@ -263,26 +276,26 @@ impl Settings {
         );
         Ok(())
     }
-    fn play_file(&mut self, f: &str) -> Done {
-        let stop = self.audio.playing == f;
+    fn play_file(&mut self, id: &str) -> Done {
+        let stop = self.audio.playing == id;
         self.stop_playback();
         if stop {
             return Ok(());
         }
-        let clip = if self.audio.trim == f {
+        let clip = if id.strip_prefix("custom:") == Some(self.audio.trim.as_str()) {
             Some(self.valid_clip()?)
         } else {
             None
         };
         let result = panel::ask(json!([
             "preview-tone",
-            f,
-            self.data["d"]["cfg"]["volume"],
+            id,
+            self.data["d"]["cfg"]["volume"].as_u64().unwrap_or(20),
             clip
         ]))?;
         self.audio.length = result.as_f64().unwrap_or(1.);
         self.audio.position = 0.;
-        self.audio.playing = f.to_owned();
+        self.audio.playing = id.to_owned();
         self.audio.follow = true;
         Ok(())
     }
@@ -296,22 +309,24 @@ impl Settings {
         let u = &self.ui;
         let a = &self.audio;
         let lib = &a.library;
-        let mut root = col()
-            .gap_3()
-            .child(
+        let standalone = self.page == Page::Library(MediaTab::Sounds);
+        let mut root = col().gap_3().when(!standalone, |root| {
+            root.child(
                 row()
                     .child(h2("自定义提示音"))
                     .child(u.button("完成", |s, _, _| {
                         s.close_modal();
                         Ok(())
                     })),
-            );
+            )
+        });
         if arr(&lib["custom"]).is_empty() {
             return root.child(u.small("暂无自定义提示音"));
         }
         for f in arr(&lib["custom"]).iter().map(strv) {
             let name = strv(&lib["names"][f]);
-            let playing = a.playing == f;
+            let id = format!("custom:{f}");
+            let playing = a.playing == id;
             if a.rename == f {
                 root = root.child(
                     row()
@@ -324,11 +339,7 @@ impl Settings {
                 );
                 continue;
             }
-            let users = arr(&self.cfg["hooks"])
-                .iter()
-                .filter(|d| d["cfg"]["tone"] == format!("custom:{f}"))
-                .map(|d| strv(&d["name"]))
-                .collect::<Vec<_>>();
+            let users = library::references(&self.cfg["hooks"], "tone", &id);
             let clip = &lib["clips"][f];
             let mut info = col().flex_1().child(bold(name.to_owned()).truncate());
             if let (Some(start), Some(end)) = (clip[0].as_f64(), clip[1].as_f64()) {
@@ -347,15 +358,21 @@ impl Settings {
                     u.tool(
                         if playing { "pause0" } else { "pause1" },
                         if playing { "停止" } else { "试听" },
-                        move |s, _, _| s.play_file(&file),
+                        move |s, _, _| s.play_file(&id),
                     )
                     .text_color(u.accent()),
                 )
                 .child(info)
                 .child(u.small(time(lib["durations"][f].as_f64().unwrap_or_default())));
             if a.trim != f {
+                let reveal = f.to_owned();
                 line = line
                     .child(u.button("裁剪", move |s, w, cx| s.begin_trim(trim.clone(), w, cx)))
+                    .when(standalone, |r| {
+                        r.child(u.tool("folder", "在 Finder 中显示", move |_, _, _| {
+                            media(json!(["reveal", reveal])).map(|_| ())
+                        }))
+                    })
                     .child(u.tool("edit", "重命名", move |s, w, cx| {
                         s.stop_audio();
                         s.audio.rename = rename.clone();
@@ -382,6 +399,29 @@ impl Settings {
             }
         }
         root
+    }
+    pub(super) fn system_sounds(&self) -> Div {
+        let mut list = col().gap_2();
+        for f in arr(&self.audio.library["system"]).iter().map(strv) {
+            let id = format!("system:{f}");
+            let playing = self.audio.playing == id;
+            let name = f.rsplit_once('.').map_or(f, |v| v.0);
+            list = list.child(
+                row()
+                    .child(
+                        self.ui
+                            .tool(
+                                if playing { "pause0" } else { "pause1" },
+                                if playing { "停止" } else { "试听" },
+                                move |s, _, _| s.play_file(&id),
+                            )
+                            .text_color(self.ui.accent()),
+                    )
+                    .child(bold(name.to_owned()).flex_1())
+                    .child(self.asset_users("tone", &format!("system:{f}"))),
+            );
+        }
+        list
     }
     fn begin_trim(&mut self, file: String, w: &mut Window, cx: &mut Cx) -> Done {
         self.stop_audio();
@@ -552,7 +592,8 @@ impl Settings {
         let zoom = a.zoom;
         let frac = |t: f64| ((t - a.offset) / a.span()) as f32;
         let [left, right] = clip.map(frac);
-        let head = (a.playing == a.trim).then(|| frac(clip[0] + a.position));
+        let head = (a.playing.strip_prefix("custom:") == Some(a.trim.as_str()))
+            .then(|| frac(clip[0] + a.position));
         let wave = div()
             .h(px(96.))
             .w_full()

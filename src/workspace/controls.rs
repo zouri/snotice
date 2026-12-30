@@ -361,7 +361,10 @@ impl Settings {
             } else if matches!(event, InputEvent::PressEnter { .. }) && key.starts_with("/form/") {
                 let result = match s.modal {
                     Some(Modal::Service(kind, index)) => s.commit_service(kind, index),
-                    Some(Modal::Sounds) if key == "/form/rename" => s.rename_sound(),
+                    _ if key == "/form/rename" && s.page == Page::Library(MediaTab::Animations) => {
+                        s.rename_animation()
+                    }
+                    _ if key == "/form/rename" => s.rename_sound(),
                     _ => return,
                 };
                 if let Err(e) = result {

@@ -49,7 +49,7 @@ enum AnimationLibrary {
     AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
   }
 
-  static func importFile(_ url: URL, into directory: URL = custom) throws -> String {
+  static func importFile(_ url: URL, into directory: URL = custom, replacing file: String? = nil) throws -> String {
     func invalid(_ message: String) -> NSError {
       NSError(domain: "SNotice", code: 6, userInfo: [NSLocalizedDescriptionKey: message])
     }
@@ -72,6 +72,14 @@ enum AnimationLibrary {
 
     let fs = FileManager.default
     try fs.createDirectory(at: directory, withIntermediateDirectories: true)
+    if let file {
+      guard let target = resolve("custom:" + file) else { throw invalid("自定义动画不存在") }
+      let temp = directory.appendingPathComponent("." + UUID().uuidString)
+      defer { try? fs.removeItem(at: temp) }
+      try fs.copyItem(at: url, to: temp)
+      _ = try fs.replaceItemAt(target, withItemAt: temp)
+      return file
+    }
     var destination = directory.appendingPathComponent(url.lastPathComponent)
     var suffix = 2
     while fs.fileExists(atPath: destination.path) {
@@ -97,16 +105,16 @@ func animationScreenAspect(_ cursor: Bool) -> Double {
 
 // Sample a bounded, silent loop on the settings worker. The actual overlay stays in the parent.
 @_cdecl("animation_frames")
-func animationFrames(_ id: UnsafePointer<CChar>, _ context: UnsafeMutableRawPointer,
+func animationFrames(_ id: UnsafePointer<CChar>, _ poster: Bool, _ context: UnsafeMutableRawPointer,
                      _ receive: @convention(c) (UnsafeMutableRawPointer, UnsafeRawPointer, Int, Int) -> Bool) -> Double {
   guard let url = AnimationLibrary.resolve(String(cString: id)) else { return 0 }
   let movie = AnimationLibrary.asset(url)
   let duration = movie.duration.seconds
   guard duration > 0, duration <= AnimationLibrary.maxDuration else { return 0 }
-  let frames = min(48, max(1, Int(ceil(duration * 12))))
+  let frames = poster ? 1 : min(48, max(1, Int(ceil(duration * 12))))
   let generator = AVAssetImageGenerator(asset: movie)
   generator.appliesPreferredTrackTransform = true
-  generator.maximumSize = CGSize(width: 224, height: 224)
+  generator.maximumSize = poster ? CGSize(width: 128, height: 96) : CGSize(width: 224, height: 224)
   generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 24)
   generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
   let format = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
@@ -129,13 +137,14 @@ func animationFrames(_ id: UnsafePointer<CChar>, _ context: UnsafeMutableRawPoin
 private let imports = DispatchQueue(label: "net.zouri.snotice.animation-import", qos: .userInitiated)
 
 @_cdecl("animation_import")
-func animationImport(_ context: UnsafeMutableRawPointer,
+func animationImport(_ replacement: UnsafePointer<CChar>?, _ context: UnsafeMutableRawPointer,
                      _ reply: @escaping @convention(c) (UnsafeMutableRawPointer, Bool, UnsafePointer<CChar>?) -> Void) {
   precondition(Thread.isMainThread)
   guard let window = NSApp.keyWindow else { reply(context, false, nil); return }
   let picker = NSOpenPanel()
+  let file = replacement.map { String(cString: $0) }
   picker.allowedContentTypes = [.quickTimeMovie]
-  picker.prompt = "导入"
+  picker.prompt = file == nil ? "导入" : "替换"
   picker.message = "选择透明 MOV（HEVC Alpha 或 ProRes 4444，最多 30 秒、200 MB），视频将复制到 SNotice 动画库"
   picker.beginSheetModal(for: window) { result in
     guard result == .OK, let url = picker.url else { reply(context, false, nil); return }
@@ -143,7 +152,7 @@ func animationImport(_ context: UnsafeMutableRawPointer,
     imports.async {
       let context = UnsafeMutableRawPointer(bitPattern: token)!
       do {
-        try AnimationLibrary.importFile(url).withCString { reply(context, true, $0) }
+        try AnimationLibrary.importFile(url, replacing: file).withCString { reply(context, true, $0) }
       } catch {
         error.localizedDescription.withCString { reply(context, false, $0) }
       }
