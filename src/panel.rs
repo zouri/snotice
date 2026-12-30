@@ -180,6 +180,7 @@ pub fn can_save(key: &str) -> bool {
             | "appearance"
             | "showFlash"
             | "showBarrage"
+            | "showAnimation"
             | "display"
             | "previewSeconds"
     )

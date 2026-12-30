@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import ServiceManagement
 
 @_cdecl("login_item")
@@ -35,6 +36,10 @@ private struct Notice: Decodable {
   let edgeWidth, edgeOpacity, barrageSpeed, barrageFontSize: Double?
   let edgeSpeed, edgeTrail: Double?
   let edgeStyle, display: String?
+  let animation, animationPosition: String?
+  let animationX, animationY: Double?
+  let animationSize, animationSpeed, animationOpacity, animationInterval: Double?
+  let animationRepeat: Int?
   let showSound: Bool
   let soundPreview: Bool?
   let soundName: String?
@@ -202,7 +207,14 @@ public func deliver(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ context: UIn
       Notifications.shared.send(n, payload: raw?["payload"] as? [String: Any] ?? [:]) { reply(context, $0) }
       return
     }
-    let kind: Int32 = n.category == "barrage" ? 3 : (n.category == "flash_edge" ? 2 : 1)
+    let kind: Int32
+    switch n.category {
+    case "flash_full": kind = 1
+    case "flash_edge": kind = 2
+    case "barrage": kind = 3
+    case "animation": kind = 4
+    default: reply(context, 400); return
+    }
     let duration = Double(n.flashDuration ?? n.barrageDuration ?? 500) / 1000
     let ok = NativeOverlay.shared.show(kind, min(duration, 300), notice: n)
     reply(context, ok ? 200 : 500)
@@ -244,7 +256,9 @@ private final class NativeOverlay {
 
   @discardableResult
   func show(_ kind: Int32, _ seconds: Double, notice: Notice) -> Bool {
-    // A single trigger can display edge, fill and barrage at the same time.
+    let video = kind == 4 ? notice.animation.flatMap(AnimationLibrary.resolve) : nil
+    if kind == 4 && video == nil { return false }
+    // Replace only this channel; other effects from the same trigger stay visible.
     outputs.removeValue(forKey: kind)?.forEach { $0.clear() }
     let screens = NSScreen.screens
     guard let first = screens.first else { return false }
@@ -257,17 +271,49 @@ private final class NativeOverlay {
     for screen in targets {
       let output = ScreenOverlay()
       outputs[kind, default: []].append(output)
-      output.show(kind, seconds, screen, notice)
+      output.show(kind, seconds, screen, notice, video)
     }
     return true
   }
 }
 
+func animationFrame(in area: NSRect, video: CGSize, position: String, percent: CGFloat,
+                    custom: CGPoint = CGPoint(x: 50, y: 50)) -> NSRect {
+  let height = area.height * min(100, max(10, percent)) / 100
+  let scale = min(height / video.height, area.width / video.width)
+  let size = NSSize(width: max(1, round(video.width * scale)), height: max(1, round(video.height * scale)))
+  let anchor: CGPoint
+  switch position {
+  case "bottomLeft": anchor = .zero
+  case "bottomRight": anchor = CGPoint(x: 1, y: 0)
+  case "center": anchor = CGPoint(x: 0.5, y: 0.5)
+  case "custom":
+    // The vertical slider runs top to bottom, opposite to AppKit's screen coordinates.
+    anchor = CGPoint(x: min(100, max(0, custom.x)) / 100, y: (100 - min(100, max(0, custom.y))) / 100)
+  default: anchor = CGPoint(x: 0.5, y: 0)
+  }
+  let x = area.minX + (area.width - size.width) * anchor.x
+  let y = area.minY + (area.height - size.height) * anchor.y
+  return NSRect(origin: NSPoint(x: round(x), y: round(y)), size: size)
+}
+
 private final class ScreenOverlay {
   private var panel: NSPanel?
+  private var player: AVPlayer?
+  private var playsRemaining = 0
+  private var playerStatus: NSKeyValueObservation?
+  private var videoSize: NSKeyValueObservation?
+  private var playbackObservers = [NSObjectProtocol]()
 
   func clear() {
     guard let window = panel else { return }
+    playerStatus = nil
+    videoSize = nil
+    playbackObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    playbackObservers.removeAll()
+    player?.pause()
+    player?.replaceCurrentItem(with: nil)
+    player = nil
     window.orderOut(nil)
     window.contentView?.layer?.sublayers?.forEach { $0.removeAllAnimations() }
     window.contentView = nil
@@ -275,13 +321,16 @@ private final class ScreenOverlay {
     panel = nil
   }
 
-  func show(_ kind: Int32, _ seconds: Double, _ screen: NSScreen, _ notice: Notice) {
+  func show(_ kind: Int32, _ seconds: Double, _ screen: NSScreen, _ notice: Notice, _ video: URL?) {
     var frame = screen.frame
     var lifetime = seconds
     let fontSize = max(1, min(180, notice.barrageFontSize ?? 30))
     let rows = notice.barrageRepeat ?? 1
     let rowHeight = min(frame.height / CGFloat(rows), max(72, ceil(fontSize * 1.5) + 24))
-    if kind == 3 {
+    if video != nil {
+      // The final bounds depend on the movie's presentation size, available asynchronously.
+      frame = NSRect(origin: screen.visibleFrame.origin, size: NSSize(width: 1, height: 1))
+    } else if kind == 3 {
       let height = rowHeight * CGFloat(rows)
       let offset: CGFloat
       switch notice.barrageLane {
@@ -315,7 +364,15 @@ private final class ScreenOverlay {
     window.contentView = container
     window.hidesOnDeactivate = false
     panel = window
-    if kind == 1 {
+    if let video {
+      let rate = Float(min(200, max(50, notice.animationSpeed ?? 100)) / 100)
+      playsRemaining = min(10, max(1, notice.animationRepeat ?? 1))
+      let interval = min(10, max(0, notice.animationInterval ?? 0))
+      // The watchdog must allow every pass, including slow playback and seeks.
+      lifetime = Double(playsRemaining) * (AnimationLibrary.maxDuration / Double(rate) + 5)
+        + Double(playsRemaining - 1) * interval
+      playAnimation(video, in: container, area: screen.visibleFrame, notice: notice, rate: rate, interval: interval)
+    } else if kind == 1 {
       let fill = CALayer()
       fill.frame = container.bounds
       fill.backgroundColor = parseColor(notice.flashColor ?? "red").cgColor
@@ -364,11 +421,69 @@ private final class ScreenOverlay {
         lifetime = max(lifetime, rowLifetime)
       }
     }
-    window.orderFrontRegardless()
+    if video == nil { window.orderFrontRegardless() }
     DispatchQueue.main.asyncAfter(deadline: .now() + lifetime) { [weak self, weak window] in
       guard let self, let window, self.panel === window else { return }
       self.clear()
     }
+  }
+
+  private func playAnimation(_ url: URL, in container: NSView, area: NSRect, notice: Notice,
+                             rate: Float, interval: Double) {
+    let item = AVPlayerItem(asset: AnimationLibrary.asset(url))
+    let playback = AVPlayer(playerItem: item)
+    playback.isMuted = true
+    player = playback
+    let layer = AVPlayerLayer(player: playback)
+    layer.opacity = Float(min(100, max(0, notice.animationOpacity ?? 100)) / 100)
+    layer.frame = container.bounds
+    layer.videoGravity = .resizeAspect
+    layer.isOpaque = false
+    layer.backgroundColor = NSColor.clear.cgColor
+    container.layer?.addSublayer(layer)
+    let position = notice.animationPosition ?? "bottomCenter"
+    let custom = CGPoint(x: notice.animationX ?? 50, y: notice.animationY ?? 50)
+    let percent = CGFloat(notice.animationSize ?? 42)
+    videoSize = item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] item, _ in
+      let size = item.presentationSize
+      guard size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let window = self?.panel else { return }
+        let frame = animationFrame(in: area, video: size, position: position, percent: percent, custom: custom)
+        window.setFrame(frame, display: false)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.frame = CGRect(origin: .zero, size: frame.size)
+        CATransaction.commit()
+        if !window.isVisible { window.orderFrontRegardless() }
+      }
+    }
+    let center = NotificationCenter.default
+    playbackObservers.append(center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime,
+      object: item, queue: .main) { [weak self] _ in self?.clear() })
+    playbackObservers.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
+      object: item, queue: .main) { [weak self] _ in
+      guard let self, let player = self.player else { return }
+      self.playsRemaining -= 1
+      guard self.playsRemaining > 0 else { self.clear(); return }
+      // Rewind during the gap without displaying the last or first frame.
+      let nextStart = DispatchTime.now() + interval
+      if interval > 0 { self.panel?.alphaValue = 0 }
+      player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
+        DispatchQueue.main.asyncAfter(deadline: nextStart) { [weak self, weak player] in
+          guard let self, let player, self.player === player else { return }
+          guard finished else { self.clear(); return }
+          self.panel?.alphaValue = 1
+          player.rate = rate
+        }
+      }
+    })
+    playerStatus = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+      guard item.status == .failed else { return }
+      NSLog("Animation playback failed: %@", item.error?.localizedDescription ?? "unknown error")
+      DispatchQueue.main.async { self?.clear() }
+    }
+    playback.rate = rate
   }
 
   private func barrageFont(_ notice: Notice, size: CGFloat) -> NSFont {

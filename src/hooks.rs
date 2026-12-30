@@ -111,6 +111,31 @@ fn fields(rule: &Value, input: Option<&Value>) -> Result<Value, String> {
     Ok(values)
 }
 
+pub const ANIMATIONS: [(&str, &str); 4] = [
+    ("builtin:speed", "赤焰超跑"),
+    ("builtin:dragon", "水晶飞龙"),
+    ("builtin:royal", "皇冠宝箱"),
+    ("builtin:portal", "星旋召唤门"),
+];
+pub const ANIMATION_POSITIONS: [(&str, &str); 5] = [
+    ("bottomCenter", "底部居中"),
+    ("bottomLeft", "左下角"),
+    ("bottomRight", "右下角"),
+    ("center", "屏幕居中"),
+    ("custom", "自定义"),
+];
+pub const DEFAULT_ANIMATION_SIZE: u64 = 42;
+
+fn valid_animation(id: &str) -> bool {
+    ANIMATIONS.iter().any(|(key, _)| id == *key)
+        || id.strip_prefix("custom:").is_some_and(|file| {
+            file.len() <= 1024
+                && !file.starts_with('.')
+                && !file.contains(['/', '\0'])
+                && file.to_ascii_lowercase().ends_with(".mov")
+        })
+}
+
 fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec<Value>, String> {
     let values = fields(rule, input)?;
     let cfg = &rule["cfg"];
@@ -194,6 +219,27 @@ fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec<Val
                         "soundVolume":cfg["volume"].as_f64().unwrap_or(20.)/100.,
                         "soundName":tone}),
                     );
+                }
+                continue;
+            }
+            5 => {
+                let asset = cfg["animation"]
+                    .as_str()
+                    .filter(|s| valid_animation(s))
+                    .ok_or("请选择有效的动画特效")?;
+                if config["showAnimation"] != false {
+                    results.push(json!({
+                        "category":"animation", "title":title, "message":"", "showSound":false,
+                        "animation":asset, "display":config["display"],
+                        "animationPosition":cfg["animationPosition"].as_str().unwrap_or(ANIMATION_POSITIONS[0].0),
+                        "animationX":cfg["animationX"].as_u64().unwrap_or(50),
+                        "animationY":cfg["animationY"].as_u64().unwrap_or(50),
+                        "animationSize":cfg["animationSize"].as_u64().unwrap_or(DEFAULT_ANIMATION_SIZE),
+                        "animationOpacity":cfg["animationOpacity"].as_u64().unwrap_or(100),
+                        "animationRepeat":cfg["animationRepeat"].as_u64().unwrap_or(1),
+                        "animationInterval":cfg["animationInterval"].as_f64().unwrap_or(0.0),
+                        "animationSpeed":cfg["animationSpeed"].as_u64().unwrap_or(100)
+                    }));
                 }
                 continue;
             }
@@ -300,7 +346,11 @@ pub fn validate(list: &Value) -> Result<(), String> {
         {
             return Err("弹幕字重无效".into());
         }
-        for (key, bounds) in [("fillFrequency", 0.5..=2.5), ("strokeWidth", 0.0..=4.0)] {
+        for (key, bounds) in [
+            ("fillFrequency", 0.5..=2.5),
+            ("strokeWidth", 0.0..=4.0),
+            ("animationInterval", 0.0..=10.0),
+        ] {
             if !cfg[key].is_null() && !cfg[key].as_f64().is_some_and(|n| bounds.contains(&n)) {
                 return Err(format!("参数越界：{key}"));
             }
@@ -310,7 +360,20 @@ pub fn validate(list: &Value) -> Result<(), String> {
         {
             return Err("边缘样式无效".into());
         }
+        if !cfg["animationPosition"].is_null()
+            && !ANIMATION_POSITIONS
+                .iter()
+                .any(|(id, _)| cfg["animationPosition"] == *id)
+        {
+            return Err("动画播放位置无效".into());
+        }
         for (k, min, max) in [
+            ("animationX", 0, 100),
+            ("animationY", 0, 100),
+            ("animationSize", 10, 100),
+            ("animationOpacity", 0, 100),
+            ("animationRepeat", 1, 10),
+            ("animationSpeed", 50, 200),
             ("edgeOpacity", 10, 100),
             ("inkOpacity", 10, 100),
             ("backgroundOpacity", 0, 100),
@@ -439,6 +502,154 @@ mod tests {
         ] {
             assert!(render(&rule, Some(&bad), &config).is_err())
         }
+    }
+    #[test]
+    fn animations_use_local_assets_and_respect_channels() {
+        let mut r = rule();
+        r["fx"] = json!([3, 5]);
+        let mut config = notification::config(0);
+        config["display"] = json!("cursor");
+        for asset in ANIMATIONS.iter().map(|p| p.0).chain(["custom:庆祝 2.MOV"]) {
+            r["cfg"]["animation"] = json!(asset);
+            validate(&json!([r])).unwrap();
+            let out = render(&r, None, &config).unwrap();
+            assert_eq!(out[0]["category"], "barrage");
+            assert_eq!(out[1]["category"], "animation");
+            assert_eq!(out[1]["display"], "cursor");
+            assert_eq!(out[1]["animation"], asset);
+            assert_eq!(out[1]["animationPosition"], "bottomCenter");
+            assert_eq!(out[1]["animationSize"], 42);
+            assert_eq!(out[1]["animationOpacity"], 100);
+            assert_eq!(out[1]["animationRepeat"], 1);
+            assert_eq!(out[1]["animationInterval"], 0.0);
+            assert_eq!(out[1]["animationSpeed"], 100);
+            assert_eq!(out[1]["showSound"], false);
+        }
+        config["showAnimation"] = json!(false);
+        assert_eq!(render(&r, None, &config).unwrap().len(), 1);
+        r["fx"] = json!([5]);
+        assert!(render(&r, None, &config).unwrap().is_empty());
+        for bad in [
+            "",
+            "builtin:missing",
+            "custom:",
+            "custom:../x.mov",
+            "custom:/x.mov",
+            "custom:.x.mov",
+            "custom:x.mp4",
+            "custom:x\0.mov",
+            "https://example.org/x.mov",
+        ] {
+            r["cfg"]["animation"] = json!(bad);
+            assert!(validate(&json!([r])).is_err(), "{bad:?}");
+        }
+    }
+    #[test]
+    fn animation_interval_is_in_seconds_and_independent_of_speed() {
+        let mut r = rule();
+        r["fx"] = json!([5]);
+        r["cfg"] = json!({"animation":"builtin:dragon","animationRepeat":3,"animationSpeed":200});
+        let config = notification::config(0);
+        let input = json!({"project":"App"});
+        for seconds in [0.0, 0.1, 1.5, 10.0] {
+            r["cfg"]["animationInterval"] = json!(seconds);
+            validate(&json!([r])).unwrap();
+            for event in [None, Some(&input)] {
+                let out = render(&r, event, &config).unwrap();
+                assert_eq!(out[0]["animationInterval"], seconds);
+            }
+        }
+        for invalid in [json!(-0.1), json!(10.1), json!("1"), json!(false)] {
+            r["cfg"]["animationInterval"] = invalid;
+            assert!(validate(&json!([r])).is_err());
+        }
+    }
+    #[test]
+    fn animation_playback_limits_and_preview_match_delivery() {
+        let mut r = rule();
+        r["fx"] = json!([5]);
+        r["cfg"]["animation"] = json!("custom:庆祝.mov");
+        let config = notification::config(0);
+        let input = json!({"project":"App"});
+        for (count, speed, opacity) in [(1, 50, 0), (3, 125, 65), (10, 200, 100)] {
+            r["cfg"]["animationRepeat"] = json!(count);
+            r["cfg"]["animationSpeed"] = json!(speed);
+            r["cfg"]["animationOpacity"] = json!(opacity);
+            validate(&json!([r])).unwrap();
+            for event in [None, Some(&input)] {
+                let out = render(&r, event, &config).unwrap();
+                assert_eq!(out.len(), 1);
+                assert_eq!(out[0]["animationRepeat"], count);
+                assert_eq!(out[0]["animationSpeed"], speed);
+                assert_eq!(out[0]["animationOpacity"], opacity);
+            }
+        }
+        for (key, low, high) in [
+            ("animationRepeat", 0, 11),
+            ("animationSpeed", 49, 201),
+            ("animationOpacity", -1, 101),
+        ] {
+            for invalid in [json!(low), json!(high), json!(1.5), json!("100")] {
+                let mut bad = r.clone();
+                bad["cfg"][key] = invalid;
+                assert!(validate(&json!([bad])).is_err());
+            }
+        }
+    }
+    #[test]
+    fn custom_animation_coordinates_match_preview_and_delivery() {
+        let mut r = rule();
+        r["fx"] = json!([5]);
+        r["cfg"] = json!({"animation":"builtin:speed", "animationPosition":"custom"});
+        let config = notification::config(0);
+        let input = json!({"project":"App"});
+        let defaults = render(&r, None, &config).unwrap();
+        assert_eq!(defaults[0]["animationX"], 50);
+        assert_eq!(defaults[0]["animationY"], 50);
+        for (x, y) in [(0, 100), (100, 0), (23, 67)] {
+            r["cfg"]["animationX"] = json!(x);
+            r["cfg"]["animationY"] = json!(y);
+            validate(&json!([r])).unwrap();
+            for event in [None, Some(&input)] {
+                let out = render(&r, event, &config).unwrap();
+                assert_eq!(out[0]["animationX"], x);
+                assert_eq!(out[0]["animationY"], y);
+            }
+        }
+        for key in ["animationX", "animationY"] {
+            for invalid in [json!(-1), json!(101), json!(1.5), json!("50")] {
+                let mut bad = r.clone();
+                bad["cfg"][key] = invalid;
+                assert!(validate(&json!([bad])).is_err());
+            }
+        }
+    }
+    #[test]
+    fn animation_layout_is_validated_and_shared_by_preview_and_delivery() {
+        let mut r = rule();
+        r["fx"] = json!([5]);
+        r["cfg"]["animation"] = json!("custom:测试.mov");
+        let config = notification::config(0);
+        let input = json!({"project":"App"});
+        for (position, _) in ANIMATION_POSITIONS {
+            r["cfg"]["animationPosition"] = json!(position);
+            for size in [10, 35, 100] {
+                r["cfg"]["animationSize"] = json!(size);
+                validate(&json!([r])).unwrap();
+                for event in [None, Some(&input)] {
+                    let out = render(&r, event, &config).unwrap();
+                    assert_eq!(out[0]["animationPosition"], position);
+                    assert_eq!(out[0]["animationSize"], size);
+                }
+            }
+        }
+        for size in [json!(9), json!(101), json!(12.5), json!("40")] {
+            r["cfg"]["animationSize"] = size;
+            assert!(validate(&json!([r])).is_err());
+        }
+        r["cfg"]["animationSize"] = json!(42);
+        r["cfg"]["animationPosition"] = json!("top");
+        assert!(validate(&json!([r])).is_err());
     }
     #[test]
     fn sound_library_and_legacy_tones() {

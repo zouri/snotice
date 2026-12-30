@@ -43,7 +43,11 @@ fn normalize(d: &mut Value, cfg: &Value) {
         "inkOpacity":(cfg["barrageOpacity"].as_f64().unwrap_or(1.)*100.).round() as u64,
         "barrageBackground":"#10212e","backgroundOpacity":93,"size":32,"lane":22,"line":"",
         "barrageTime":speed as u64,"scrollSpeed":(600./speed).round() as u64,
-        "tone":"system:Glass.aiff","volume":20
+        "tone":"system:Glass.aiff","volume":20,"animation":crate::hooks::ANIMATIONS[0].0,
+        "animationPosition":crate::hooks::ANIMATION_POSITIONS[0].0,
+        "animationX":50,"animationY":50,"animationSnap":true,
+        "animationSize":crate::hooks::DEFAULT_ANIMATION_SIZE,
+        "animationOpacity":100,"animationRepeat":1,"animationInterval":0,"animationSpeed":100
     });
     if let Some(map) = c.as_object() {
         for (k, v) in map {
@@ -476,6 +480,14 @@ impl Settings {
         if let Some(n) = fx {
             rule["fx"] = json!([n])
         }
+        if arr(&rule["fx"]).contains(&json!(5))
+            && let Some(file) = strv(&rule["cfg"]["animation"]).strip_prefix("custom:")
+            && !arr(&media(json!(["animation-files"]))?)
+                .iter()
+                .any(|v| v == file)
+        {
+            return Err("动画文件缺失，请重新导入".into());
+        }
         panel::ask(json!(["sample", rule]))?;
         self.note("已提交预览");
         Ok(())
@@ -588,6 +600,17 @@ impl Settings {
                     row()
                         .justify_end()
                         .mt_3()
+                        .when(n == 5, |r| {
+                            r.child(
+                                grow().child(
+                                    u.click(
+                                        u.small("内置素材 · vinish.dev · CC BY 4.0")
+                                            .text_color(u.accent()),
+                                        |_, _, _| media(json!(["animation-credits"])).map(|_| ()),
+                                    ),
+                                ),
+                            )
+                        })
                         .child(u.small("仅预览当前效果"))
                         .child(
                             u.button(
@@ -643,7 +666,18 @@ mod tests {
             normalize(&mut d, &cfg);
             assert!(!sample(&d)[1].is_empty());
             crate::hooks::validate(&json!([d])).unwrap();
+            d["fx"] = json!([5]);
+            crate::hooks::validate(&json!([d])).unwrap();
         }
+    }
+    #[test]
+    fn animation_snap_defaults_on_and_preserves_explicit_off() {
+        let mut d = json!({"fields":[], "cfg":{"animationPosition":"custom"}});
+        normalize(&mut d, &json!({}));
+        assert_eq!(d["cfg"]["animationSnap"], true);
+        d["cfg"]["animationSnap"] = json!(false);
+        normalize(&mut d, &json!({}));
+        assert_eq!(d["cfg"]["animationSnap"], false);
     }
     #[test]
     fn legacy_speed_tone_and_defaults() {

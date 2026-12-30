@@ -5731,6 +5731,7 @@ dependencies = [
  "chrono",
  "gpui",
  "gpui-component",
+ "image",
  "ipnet",
  "mqtt5",
  "rumqttc",

@@ -129,6 +129,7 @@ impl Settings {
                 group()
                     .child(switch("闪屏", "showFlash"))
                     .child(switch("弹幕", "showBarrage"))
+                    .child(switch("动画特效", "showAnimation"))
                     .child(switch("声音", "showSound")),
             )
             .child(h3("屏幕与预览"))
@@ -138,7 +139,7 @@ impl Settings {
                         row()
                             .h(px(60.))
                             .justify_between()
-                            .child("闪屏与弹幕显示位置")
+                            .child("屏幕效果显示位置")
                             .child(
                                 u.select(
                                     strv(&self.cfg["display"]),

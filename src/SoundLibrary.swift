@@ -139,6 +139,12 @@ func soundRequest(_ bytes: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
   guard let args = try? JSONSerialization.jsonObject(with: Data(String(cString: bytes).utf8)) as? [Any],
         let op = args.first as? String else { return nil }
   do {
+    if op == "animation-files" { return reply(["value": AnimationLibrary.files()]) }
+    if op == "animation-credits" {
+      let url = AnimationLibrary.builtins.appendingPathComponent("CREDITS.txt")
+      guard NSWorkspace.shared.open(url) else { return reply(["error": "无法打开动画素材授权说明"]) }
+      return reply(["value": true])
+    }
     if op == "fonts" {
       let manager = NSFontManager.shared
       return reply(["value": manager.availableFontFamilies.map { family in

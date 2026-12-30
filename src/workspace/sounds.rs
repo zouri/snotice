@@ -9,6 +9,15 @@ unsafe extern "C" {
         context: *mut c_void,
         callback: extern "C" fn(*mut c_void, bool, *const c_char),
     );
+    fn animation_import(
+        context: *mut c_void,
+        callback: extern "C" fn(*mut c_void, bool, *const c_char),
+    );
+}
+pub(super) fn import_animation() -> async_channel::Receiver<(bool, String)> {
+    let (tx, rx) = async_channel::bounded::<(bool, String)>(1);
+    unsafe { animation_import(Box::into_raw(Box::new(tx)).cast(), imported) }
+    rx
 }
 type Import = async_channel::Sender<(bool, String)>;
 extern "C" fn imported(context: *mut c_void, success: bool, value: *const c_char) {
@@ -21,7 +30,7 @@ extern "C" fn imported(context: *mut c_void, success: bool, value: *const c_char
         let _ = tx.try_send((success, message));
     }
 }
-pub(super) fn sound(message: Value) -> std::result::Result<Value, String> {
+pub(super) fn media(message: Value) -> std::result::Result<Value, String> {
     let raw = CString::new(message.to_string()).unwrap();
     let reply = unsafe { sound_request(raw.as_ptr()) };
     if reply.is_null() {
@@ -184,7 +193,7 @@ impl Settings {
                             }
                             if success {
                                 s.data["d"]["cfg"]["tone"] = json!(format!("custom:{file}"));
-                                match sound(json!(["list", false])) {
+                                match media(json!(["list", false])) {
                                     Ok(library) => {
                                         s.audio.library = library;
                                         if let Err(e) = s.listen() {
@@ -208,7 +217,7 @@ impl Settings {
                 u.button("管理", |s, w, _| {
                     s.audio.pending = None;
                     panel::ask(json!(["preview-tone", null]))?;
-                    s.audio.library = sound(json!(["list", true]))?;
+                    s.audio.library = media(json!(["list", true]))?;
                     s.modal = Some(Modal::Sounds);
                     s.focus.focus(w);
                     Ok(())
@@ -218,11 +227,11 @@ impl Settings {
     }
     fn refresh_library(&mut self) -> Done {
         self.stop_audio();
-        self.audio.library = sound(json!(["list", true]))?;
+        self.audio.library = media(json!(["list", true]))?;
         Ok(())
     }
     pub(super) fn rename_sound(&mut self) -> Done {
-        sound(json!([
+        media(json!([
             "rename",
             self.audio.rename,
             self.data["form"]["rename"]
@@ -245,7 +254,7 @@ impl Settings {
                 strv(&self.audio.library["names"][&f])
             ),
             move |s, _, _| {
-                sound(json!(["delete", f]))?;
+                media(json!(["delete", f]))?;
                 if s.data["d"]["cfg"]["tone"] == tone {
                     s.data["d"]["cfg"]["tone"] = json!("system:Glass.aiff")
                 }
@@ -394,7 +403,7 @@ impl Settings {
         let read = cx.background_executor().spawn({
             let f = file.clone();
             async move {
-                sound(json!(["waveform", f]))
+                media(json!(["waveform", f]))
                     .and_then(|v| serde_json::from_value::<Vec<f32>>(v).map_err(|e| e.to_string()))
             }
         });
@@ -640,7 +649,7 @@ impl Settings {
                 .child(u.primary("保存裁剪", |s, _, _| {
                     let clip = s.valid_clip()?;
                     s.stop_playback();
-                    sound(json!(["trim", s.audio.trim, clip]))?;
+                    media(json!(["trim", s.audio.trim, clip]))?;
                     s.refresh_library()
                 })),
         )

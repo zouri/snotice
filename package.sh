@@ -14,6 +14,8 @@ done
 iconutil -c icns "$icons" -o "$resources/SNotice.icns"
 cp assets/icons/menubar_template.png "$resources/menubar.png"
 cp assets/icons/menubar_template@2x.png "$resources/menubar@2x.png"
+mkdir -p "$resources/Effects"
+cp assets/effects/*.mov assets/effects/CREDITS.txt "$resources/Effects/"
 cp Info.plist "$app/Contents/"
 cp "${CARGO_TARGET_DIR:-target}/release/snotice" "$app/Contents/MacOS/"
 codesign --force --sign - "$app"

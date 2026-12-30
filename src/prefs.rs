@@ -53,7 +53,7 @@ fn valid(key: &str, v: &Value) -> bool {
         "defaultBarrageLane" => matches!(v.as_str(), Some("top" | "middle" | "bottom")),
         "soundName" => SOUNDS.contains(&v.as_str().unwrap_or("")),
         "appearance" => matches!(v.as_str(), Some("system" | "light" | "dark")),
-        "showFlash" | "showSound" | "showBarrage" => v.is_boolean(),
+        "showFlash" | "showSound" | "showBarrage" | "showAnimation" => v.is_boolean(),
         "defaultEdgeStyle" => STYLES.contains(&v.as_str().unwrap_or("")),
         "display" => DISPLAYS.contains(&v.as_str().unwrap_or("")),
         "previewSeconds" => matches!(v.as_u64(), Some(2 | 4 | 8)),

@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod animations;
 mod controls;
 mod editor;
 mod effects;
@@ -26,12 +27,19 @@ mod sounds;
 use controls::*;
 use effects::DragState;
 pub use icons::Assets;
-use sounds::{Audio, sound};
+use sounds::{Audio, media};
 
 type Cx<'a> = Context<'a, Settings>;
 type Done = std::result::Result<(), String>;
 const SOURCES: [&str; 4] = ["HTTP", "局域网组播", "MQTT", "快捷键"];
-const EFFECTS: [&str; 5] = ["系统通知", "边缘闪光", "全屏闪光", "弹幕", "提示音"];
+const EFFECTS: [&str; 6] = [
+    "系统通知",
+    "边缘闪光",
+    "全屏闪光",
+    "弹幕",
+    "提示音",
+    "动画特效",
+];
 fn strv(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
@@ -106,6 +114,8 @@ pub struct Settings {
     result: String,
     recording: bool,
     audio: Audio,
+    animations: Value,
+    animation_preview: Option<animations::Preview>,
     fonts: Value,
     start: Instant,
     drag: Option<DragState>,
@@ -135,6 +145,8 @@ impl Settings {
             result: String::new(),
             recording: false,
             audio: Audio::default(),
+            animations: Value::Null,
+            animation_preview: None,
             fonts: Value::Null,
             start: Instant::now(),
             drag: None,
@@ -328,6 +340,7 @@ impl Render for Settings {
         }
         self.ui.dark = dark;
         self.ui.next.set(0);
+        self.sync_animation_preview(w, cx);
         let u = &self.ui;
         let small = w.viewport_size().width < px(851.);
         let padding = if small { 18. } else { 26. };
@@ -374,6 +387,11 @@ impl Render for Settings {
                     )),
             );
         }
+        let end_drag = |s: &mut Self, _: &MouseUpEvent, _: &mut Window, cx: &mut Cx| {
+            if s.drag.take().is_some() {
+                cx.notify();
+            }
+        };
         let mut root = div()
             .relative()
             .size_full()
@@ -386,12 +404,13 @@ impl Render for Settings {
             .capture_key_down(cx.listener(Self::key))
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
                 if e.pressed_button == Some(MouseButton::Left) {
-                    s.drag_to(e.position.x, w, cx)
-                } else {
-                    s.drag = None
+                    s.drag_to(e.position, w, cx)
+                } else if s.drag.take().is_some() {
+                    cx.notify()
                 }
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = None))
+            .on_mouse_up(MouseButton::Left, cx.listener(end_drag))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(end_drag))
             .child(self.sidebar(small))
             .child(main);
         if let Some(modal) = self.modal {

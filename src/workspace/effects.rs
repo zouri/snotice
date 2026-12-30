@@ -22,6 +22,13 @@ const RANGES: &[RangeSpec] = &[
     RangeSpec("barrageTime", "持续时间", 1., 30., 1., "秒"),
     RangeSpec("lane", "距顶部", 10., 85., 1., "%"),
     RangeSpec("volume", "音量", 0., 100., 1., "%"),
+    RangeSpec("animationX", "水平位置", 0., 100., 1., "%"),
+    RangeSpec("animationY", "垂直位置", 0., 100., 1., "%"),
+    RangeSpec("animationSize", "动画大小", 10., 100., 1., "%"),
+    RangeSpec("animationOpacity", "不透明度", 0., 100., 1., "%"),
+    RangeSpec("animationRepeat", "播放次数", 1., 10., 1., "次"),
+    RangeSpec("animationInterval", "播放间隔", 0., 10., 0.1, "秒"),
+    RangeSpec("animationSpeed", "播放速度", 50., 200., 1., "%"),
 ];
 pub(super) fn range_for(path: &str) -> Option<RangeSpec> {
     let key = path.strip_prefix("/d/cfg/")?;
@@ -39,12 +46,16 @@ pub(super) enum Track {
     Wave,
 }
 #[derive(Clone, Copy)]
-pub(super) struct DragState {
-    track: Track,
-    bounds: Bounds<Pixels>,
-    anchor: f64,
-    offset: f64,
-    edge: i8,
+pub(super) enum DragState {
+    Horizontal {
+        track: Track,
+        bounds: Bounds<Pixels>,
+        anchor: f64,
+        offset: f64,
+        edge: i8,
+    },
+    Animation(animations::PositionDrag),
+    Resize(animations::ResizeDrag),
 }
 
 impl Settings {
@@ -72,10 +83,13 @@ impl Settings {
         }
         let fx = arr(&self.data["d"]["fx"]);
         if fx.contains(&json!(3)) && self.fonts.is_null() {
-            self.fonts = sound(json!(["fonts"]))?
+            self.fonts = media(json!(["fonts"]))?
         }
         if fx.contains(&json!(4)) {
-            self.audio.library = sound(json!(["list", false]))?
+            self.audio.library = media(json!(["list", false]))?
+        }
+        if fx.contains(&json!(5)) {
+            self.animations = media(json!(["animation-files"]))?
         }
         Ok(())
     }
@@ -114,14 +128,14 @@ impl Settings {
                 let anchor = ((e.position.x - b.origin.x) / b.size.width) as f64;
                 let _ = weak.update(cx, |s, cx| {
                     let (offset, edge) = s.wave_anchor(anchor, f32::from(b.size.width) as f64);
-                    s.drag = Some(DragState {
+                    s.drag = Some(DragState::Horizontal {
                         track,
                         bounds: b,
                         anchor,
                         offset,
                         edge,
                     });
-                    s.drag_to(e.position.x, w, cx)
+                    s.drag_to(e.position, w, cx)
                 });
                 cx.stop_propagation()
             })
@@ -156,19 +170,45 @@ impl Settings {
             track,
         )
     }
-    pub(super) fn drag_to(&mut self, x: Pixels, w: &mut Window, cx: &mut Cx) {
-        let Some(d) = self.drag else { return };
-        let ratio = (((x - d.bounds.origin.x) / d.bounds.size.width) as f64).clamp(0., 1.);
-        match d.track {
-            Track::Setting(spec) => {
-                self.set_range(spec, spec.2 + ratio * (spec.3 - spec.2));
-                let key = spec.0;
-                let text = self.data["d"]["cfg"][key].to_string();
-                self.inputs[&format!("/d/cfg/{key}")].update(cx, |i, cx| i.set_value(text, w, cx));
+    fn update_range(&mut self, spec: RangeSpec, value: f64, w: &mut Window, cx: &mut Cx) {
+        self.set_range(spec, value);
+        let key = spec.0;
+        let text = self.data["d"]["cfg"][key].to_string();
+        self.inputs[&format!("/d/cfg/{key}")].update(cx, |i, cx| i.set_value(text, w, cx));
+    }
+    fn update_animation_position(&mut self, p: Point<f64>, w: &mut Window, cx: &mut Cx) {
+        self.update_range(range_for("/d/cfg/animationX").unwrap(), p.x, w, cx);
+        self.update_range(range_for("/d/cfg/animationY").unwrap(), p.y, w, cx);
+    }
+    pub(super) fn drag_to(&mut self, pos: Point<Pixels>, w: &mut Window, cx: &mut Cx) {
+        match self.drag {
+            None => return,
+            Some(DragState::Animation(ref mut drag)) => {
+                let position = drag.position(pos);
+                self.update_animation_position(position, w, cx);
             }
-            Track::Trim(key) => self.set_time(key, ratio * self.audio.duration, w, cx),
-            Track::Seek => self.seek(ratio),
-            Track::Wave => self.wave_drag(ratio, d.anchor, d.offset, d.edge, w, cx),
+            Some(DragState::Resize(drag)) => {
+                let (percent, position) = drag.resize(pos);
+                self.update_range(range_for("/d/cfg/animationSize").unwrap(), percent, w, cx);
+                self.update_animation_position(position, w, cx);
+            }
+            Some(DragState::Horizontal {
+                track,
+                bounds,
+                anchor,
+                offset,
+                edge,
+            }) => {
+                let ratio = (((pos.x - bounds.origin.x) / bounds.size.width) as f64).clamp(0., 1.);
+                match track {
+                    Track::Setting(spec) => {
+                        self.update_range(spec, spec.2 + ratio * (spec.3 - spec.2), w, cx)
+                    }
+                    Track::Trim(key) => self.set_time(key, ratio * self.audio.duration, w, cx),
+                    Track::Seek => self.seek(ratio),
+                    Track::Wave => self.wave_drag(ratio, anchor, offset, edge, w, cx),
+                }
+            }
         }
         cx.notify()
     }
@@ -350,6 +390,39 @@ impl Settings {
                     .child(self.range("scrollSpeed"))
                     .child(self.range("barrageTime"))
                     .child(self.range("lane"))
+            }
+            5 => {
+                let custom = c["animationPosition"] == "custom";
+                let snap = c["animationSnap"].as_bool().unwrap_or(true);
+                let position = self
+                    .select_cfg(
+                        "animationPosition",
+                        "播放位置",
+                        opts(&crate::hooks::ANIMATION_POSITIONS),
+                    )
+                    .when(custom, |r| {
+                        r.child(div().ml_4().child("自动吸附")).child(u.switch(
+                            snap,
+                            move |s, _, _| {
+                                s.data["d"]["cfg"]["animationSnap"] = json!(!snap);
+                                Ok(())
+                            },
+                        ))
+                    });
+                box_.child(self.animation_controls())
+                    .child(position)
+                    .when(custom, |r| {
+                        r.child(self.position_preview(snap))
+                            .child(self.range("animationX"))
+                            .child(self.range("animationY"))
+                    })
+                    .child(self.range("animationSize"))
+                    .child(self.range("animationOpacity"))
+                    .child(self.range("animationRepeat"))
+                    .when(c["animationRepeat"].as_u64().unwrap_or(1) > 1, |r| {
+                        r.child(self.range("animationInterval"))
+                    })
+                    .child(self.range("animationSpeed"))
             }
             _ => box_
                 .child(self.sound_controls())

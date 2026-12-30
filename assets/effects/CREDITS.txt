@@ -1,0 +1,30 @@
+SNotice · 3D 礼物特效样片
+Original animated models: vinish.dev. Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+https://creativecommons.org/licenses/by/4.0/legalcode.en
+
+内置动画及缩略图基于以下模型渲染，透明 MOV 为 960 × 800、30 fps、4 秒、无声。
+
+"Flowing Red Supercar" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0
+https://vinish.dev/free-3d-models/premium-modern-supercars#flowing-red-supercar
+https://vinish-characters.pages.dev/premium-modern-supercars/flowing-red-supercar.glb
+speed.mov — 赤焰超跑 / Open Doors
+
+"Crystal Dragon" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0
+https://vinish.dev/free-3d-models/premium-dragons#crystal-dragon
+https://vinish-characters.pages.dev/premium-dragons/crystal-dragon.glb
+dragon.mov — 水晶飞龙 / Fly
+
+"Royal Chest" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0
+https://vinish.dev/free-3d-models/premium-treasure-chests#royal-chest
+https://vinish-characters.pages.dev/premium-treasure-chests/royal-chest.glb
+royal.mov — 皇冠宝箱 / Crown Rises
+
+"Summoning Portal" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0
+https://vinish.dev/free-3d-models/premium-magic-spells#summoning-portal
+https://vinish-characters.pages.dev/premium-magic-spells/summoning-portal.glb
+portal.mov — 星旋召唤门 / Portal Turns
+
+Changes: Selected and retimed original animation clips, adjusted materials, camera and lighting,
+added motion, particles, light streaks and fades, rendered transparent MOVs and PNG thumbnails.
+These rendered adaptations are also provided under CC BY 4.0.

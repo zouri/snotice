@@ -4,6 +4,7 @@ fn main() {
         panic!("SNotice currently requires macOS and Xcode");
     }
     let swift = format!("{}/overlay.o", env::var("OUT_DIR").unwrap());
+    let animations = format!("{}/src/AnimationLibrary.swift", env!("CARGO_MANIFEST_DIR"));
     let compiler = Command::new("xcrun")
         .args(["--find", "swiftc"])
         .output()
@@ -33,6 +34,7 @@ fn main() {
                 "-emit-object",
                 "src/Overlay.swift",
                 "src/SoundLibrary.swift",
+                &animations,
                 "-o",
                 &swift
             ])
@@ -52,6 +54,7 @@ fn main() {
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     println!("cargo:rerun-if-changed=src/Overlay.swift");
     println!("cargo:rerun-if-changed=src/SoundLibrary.swift");
+    println!("cargo:rerun-if-changed=src/AnimationLibrary.swift");
     let obj = format!("{}/tray.o", env::var("OUT_DIR").unwrap());
     assert!(
         Command::new("clang")

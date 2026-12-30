@@ -158,12 +158,11 @@ impl Ui {
                 });
             })
     }
-    pub fn button(
+    fn button_base(
         &self,
         t: impl Into<SharedString>,
         cb: impl Fn(&mut Settings, &mut Window, &mut Cx) -> Done + 'static,
     ) -> Stateful<Div> {
-        let hover = self.tint();
         self.click(
             row()
                 .justify_center()
@@ -175,14 +174,21 @@ impl Ui {
                 .child(t.into()),
             cb,
         )
-        .hover(move |x| x.bg(hover))
+    }
+    pub fn button(
+        &self,
+        t: impl Into<SharedString>,
+        cb: impl Fn(&mut Settings, &mut Window, &mut Cx) -> Done + 'static,
+    ) -> Stateful<Div> {
+        let hover = self.tint();
+        self.button_base(t, cb).hover(move |x| x.bg(hover))
     }
     pub fn primary(
         &self,
         t: &'static str,
         cb: impl Fn(&mut Settings, &mut Window, &mut Cx) -> Done + 'static,
     ) -> Stateful<Div> {
-        self.button(t, cb)
+        self.button_base(t, cb)
             .px(px(16.))
             .bg(rgb(0x2064df))
             .text_color(white())
