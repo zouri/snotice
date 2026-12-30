@@ -30,6 +30,7 @@ mod services;
 mod sounds;
 use controls::*;
 use drafts::{Drafts, Leave};
+use editor::Step;
 use effects::DragState;
 pub use icons::Assets;
 use sounds::{Audio, media};
@@ -584,9 +585,14 @@ impl Render for Settings {
         self.sync_focus(w, cx);
         self.ui.next.set(0);
         self.sync_animation_preview(w, cx);
+        let step = if self.page == Page::Pick {
+            Some(Step::Source)
+        } else {
+            self.drafts.step
+        };
         let layout = layout::Layout::for_window(
             w.viewport_size().width.into(),
-            matches!(self.page, Page::Edit(_)),
+            matches!(self.page, Page::Edit(_)) && step.is_none(),
         );
         self.follow_resize(w, cx);
         self.layout = layout;
@@ -646,7 +652,10 @@ impl Render for Settings {
                 },
             )
             .children(list_header)
-            .when(!self.sections.is_empty(), |r| r.child(self.section_bar()))
+            .when_some(step, |r, step| r.child(self.step_bar(step)))
+            .when(step.is_none() && !self.sections.is_empty(), |r| {
+                r.child(self.section_bar())
+            })
             .child(
                 row()
                     .items_start()
@@ -692,7 +701,9 @@ impl Render for Settings {
                 },
             )));
         }
-        if let Page::Edit(i) = self.page {
+        if let Page::Edit(i) = self.page
+            && step != Some(Step::Source)
+        {
             main = main.child(
                 row()
                     .justify_end()
@@ -700,28 +711,43 @@ impl Render for Settings {
                     .py(px(10.))
                     .border_t_1()
                     .border_color(u.line())
-                    .child(u.button("预览全部", |s, _, _| s.play_sample(None)))
+                    .child(
+                        u.button("预览全部", |s, _, _| s.play_sample(None))
+                            .when(step.is_some(), |r| r.bg(u.bg())),
+                    )
                     .child(u.tool("square", "停止预览", |s, _, _| {
                         s.audio.pending = None;
                         panel::ask(json!(["stop"]))?;
                         Ok(())
                     }))
-                    .child(grow().when(self.reduced_motion, |r| {
-                        r.child(u.small(if self.layout.compact {
-                            "已减弱动态效果"
-                        } else {
-                            "已跟随系统减弱动态效果"
-                        }))
-                    }))
-                    .child(u.button("取消", back))
-                    .child(u.primary(
-                        if i.is_none() {
-                            "创建触发器"
-                        } else {
-                            "保存修改"
+                    .child(grow().when(
+                        self.reduced_motion && !(self.layout.compact && step.is_some()),
+                        |r| {
+                            r.child(u.small(if self.layout.compact {
+                                "已减弱动态效果"
+                            } else {
+                                "已跟随系统减弱动态效果"
+                            }))
                         },
-                        |s, w, cx| s.commit(w, cx),
-                    )),
+                    ))
+                    .child(
+                        u.button("取消", back)
+                            .when(step.is_some(), |r| r.bg(u.bg()).text_color(u.quiet())),
+                    )
+                    .map(|r| {
+                        if step == Some(Step::Content) {
+                            r.child(u.primary("下一步：通知效果", Self::next_effects))
+                        } else {
+                            r.child(u.primary(
+                                if i.is_none() {
+                                    "创建触发器"
+                                } else {
+                                    "保存修改"
+                                },
+                                Self::commit,
+                            ))
+                        }
+                    }),
             );
         }
         let end_drag = |s: &mut Self, _: &MouseUpEvent, _: &mut Window, cx: &mut Cx| {

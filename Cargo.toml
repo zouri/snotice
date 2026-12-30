@@ -19,6 +19,15 @@ image = { version = "0.25", default-features = false }
 uuid = { version = "1", features = ["v4"] }
 gpui = {version="=0.2.2", default-features=false, features=["runtime_shaders","font-kit"]}
 
+# Tests inherit dev. Keep backtrace locations without retaining loose macOS object files.
+[profile.dev]
+incremental = false
+debug = "line-tables-only"
+split-debuginfo = "packed"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 strip=true
 

@@ -1,20 +1,35 @@
 use super::*;
 use pages::effects;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Step {
+    Source,
+    Content,
+    Effects,
+}
+
+impl Step {
+    pub(super) fn for_error(path: &str) -> Self {
+        if path.starts_with("/d/cfg/") || path == "/d/effects" {
+            Self::Effects
+        } else {
+            Self::Content
+        }
+    }
+}
+
 fn draft(t: usize, cfg: &Value, service: Option<usize>) -> Value {
     let mut d = json!({"name":"","enabled":true,"type":t,"fx":[0],"cfg":{},"fields":[]});
     let services = &cfg["services"];
     match t {
         1 => {
-            d["fields"] = json!([["user", "小林", true], ["text", "晚上好！", true]]);
-            d["body"] = json!("{user}：{text}");
+            d["body"] = json!("收到 UDP 组播消息");
             d["groupId"] = services["groups"][service.unwrap_or_default()]["id"].clone()
         }
         2 => {
             d["rule"] = json!("snotice/events");
             d["builtin"] = json!(service.is_none());
-            d["fields"] = json!([["host", "web-01", true], ["cpu", "95", true]]);
-            d["body"] = json!("{host} CPU 占用 {cpu}%");
+            d["body"] = json!("收到 MQTT 消息");
             if let Some(i) = service {
                 d["remoteId"] = services["remotes"][i]["id"].clone()
             }
@@ -23,13 +38,27 @@ fn draft(t: usize, cfg: &Value, service: Option<usize>) -> Value {
             d["shortcut"] = json!("⌥⌘N");
             d["body"] = json!("休息一下")
         }
-        _ => {
-            d["fields"] = json!([["project", "SNotice", true], ["version", "1.2.0", false]]);
-            d["body"] = json!("{project} {version} 构建完成")
-        }
+        _ => d["body"] = json!("收到 HTTP 请求"),
     }
     d
 }
+fn example(t: usize) -> (Value, &'static str) {
+    match t {
+        1 => (
+            json!([["user", "小林", true], ["text", "晚上好！", true]]),
+            "{user}：{text}",
+        ),
+        2 => (
+            json!([["host", "web-01", true], ["cpu", "95", true]]),
+            "{host} CPU 占用 {cpu}%",
+        ),
+        _ => (
+            json!([["project", "SNotice", true], ["version", "1.2.0", false]]),
+            "{project} {version} 构建完成",
+        ),
+    }
+}
+
 fn normalize(d: &mut Value, cfg: &Value) {
     let c = &d["cfg"];
     let speed = c["speed"].as_f64().unwrap_or(6.);
@@ -133,6 +162,41 @@ fn form_row(label: &'static str, control: impl IntoElement) -> Div {
 }
 
 impl Settings {
+    pub(super) fn show_step(&mut self, step: Step, w: &mut Window) {
+        self.drafts.step = Some(step);
+        self.recording = false;
+        self.focus.focus(w);
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.row_anchor.set(None);
+    }
+
+    pub(super) fn pick_source(
+        &mut self,
+        t: usize,
+        service: Option<usize>,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Done {
+        if self.drafts.step == Some(Step::Source) {
+            if kind(&self.data["d"]) == t {
+                self.show_step(Step::Content, w);
+                return Ok(());
+            }
+            if self.drafts.editor.as_ref() != Some(&self.data["d"]) {
+                self.check(
+                    "更换触发方式",
+                    "更换后将清空当前填写的内容和效果设置。",
+                    move |s, w, cx| {
+                        s.drafts.editor = None;
+                        s.edit(None, t, service, false, w, cx)
+                    },
+                );
+                return Ok(());
+            }
+        }
+        self.edit(None, t, service, false, w, cx)
+    }
+
     pub(super) fn edit(
         &mut self,
         index: Option<usize>,
@@ -151,7 +215,12 @@ impl Settings {
             d["name"] = json!(format!("{} 副本", strv(&d["name"])));
             d.as_object_mut().unwrap().remove("id");
         }
-        self.expanded.insert(format!("fx{}", d["fx"][0]));
+        if index.is_none() {
+            self.drafts.step = Some(Step::Content);
+            self.expanded.insert("fields-hidden".into());
+        } else {
+            self.expanded.insert(format!("fx{}", d["fx"][0]));
+        }
         self.data["d"] = d;
         self.drafts.editor = Some(self.data["d"].clone());
         self.data["copy"] = json!(copy);
@@ -174,6 +243,9 @@ impl Settings {
         }
         self.bind_fields(w, cx);
         self.init_effects(w, cx)?;
+        if index.is_none() {
+            self.inputs["/d/name"].update(cx, |input, cx| input.focus(w, cx));
+        }
         Ok(())
     }
     fn bind_fields(&mut self, w: &mut Window, cx: &mut Cx) {
@@ -186,6 +258,17 @@ impl Settings {
         }
     }
     pub(super) fn commit(&mut self, w: &mut Window, cx: &mut Cx) -> Done {
+        if !self.drafts.can_commit_editor() {
+            return Err("请先进入通知效果页面".into());
+        }
+        self.submit_editor(true, w, cx)
+    }
+
+    pub(super) fn next_effects(&mut self, w: &mut Window, cx: &mut Cx) -> Done {
+        self.submit_editor(false, w, cx)
+    }
+
+    fn submit_editor(&mut self, save: bool, w: &mut Window, cx: &mut Cx) -> Done {
         let Page::Edit(i) = self.page else {
             return Ok(());
         };
@@ -240,6 +323,11 @@ impl Settings {
                 self.expanded.insert("fx0".into());
             }
             return self.invalid(&path, msg, w, cx);
+        }
+        if !save {
+            self.drafts.error = None;
+            self.show_step(Step::Effects, w);
+            return Ok(());
         }
         let paused = d["enabled"] != true || self.cfg["showNotifications"] == false;
         let target = i.unwrap_or(hooks.len());
@@ -472,45 +560,87 @@ impl Settings {
         let u = &self.ui;
         let fields = arr(&d["fields"]);
         let open = !self.expanded.contains("fields-hidden");
-        let mut root = col().gap_2().pt_5().child(
-            row()
-                .child(
-                    u.click(
-                        row()
-                            .flex_1()
-                            .child(u.arrow(open))
-                            .child(section_title("输入参数"))
-                            .when(!open, |r| r.child(u.small(fields.len().to_string()))),
-                        |s, _, _| {
-                            s.toggle("fields-hidden".into());
-                            Ok(())
-                        },
+        let wizard = self.drafts.step.is_some();
+        let mut root = col()
+            .gap_2()
+            .when(wizard, |r| r.mt_2())
+            .when(!wizard, |r| r.pt_5())
+            .child(
+                row()
+                    .child(
+                        u.click(
+                            row()
+                                .flex_1()
+                                .child(u.arrow(open))
+                                .min_h(px(36.))
+                                .child(if wizard {
+                                    bold("输入参数").text_color(u.quiet())
+                                } else {
+                                    section_title("输入参数")
+                                })
+                                .when(!open, |r| {
+                                    r.child(u.small(
+                                        if fields.is_empty() && self.drafts.step.is_some() {
+                                            "可选".to_owned()
+                                        } else {
+                                            fields.len().to_string()
+                                        },
+                                    ))
+                                }),
+                            |s, _, _| {
+                                s.toggle("fields-hidden".into());
+                                Ok(())
+                            },
+                        )
+                        .rounded_md()
+                        .hover(|r| r.bg(u.hover())),
                     )
-                    .rounded_md()
-                    .hover(|r| r.bg(u.hover())),
-                )
-                .child(
-                    u.tool("plus", "添加字段", |s, w, cx| {
-                        let fields = s.data["d"]["fields"].as_array_mut().unwrap();
-                        let index = fields.len();
-                        if index >= 64 {
-                            return Err("最多 64 个字段".into());
-                        }
-                        fields.push(json!(["", "", true, "string", ""]));
-                        s.expanded.remove("fields-hidden");
-                        s.bind_fields(w, cx);
-                        s.inputs[&format!("/d/fields/{index}/0")]
-                            .update(cx, |i, cx| i.focus(w, cx));
-                        w.on_next_frame(|w, cx| {
-                            w.dispatch_action(Box::new(keyboard::RevealFocus), cx)
-                        });
-                        Ok(())
-                    })
-                    .bg(u.group()),
-                ),
-        );
-        if !open || fields.is_empty() {
+                    .when(!wizard || open, |r| {
+                        r.child(
+                            u.tool("plus", "添加字段", |s, w, cx| {
+                                let fields = s.data["d"]["fields"].as_array_mut().unwrap();
+                                let index = fields.len();
+                                if index >= 64 {
+                                    return Err("最多 64 个字段".into());
+                                }
+                                fields.push(json!(["", "", true, "string", ""]));
+                                s.expanded.remove("fields-hidden");
+                                s.bind_fields(w, cx);
+                                s.inputs[&format!("/d/fields/{index}/0")]
+                                    .update(cx, |i, cx| i.focus(w, cx));
+                                w.on_next_frame(|w, cx| {
+                                    w.dispatch_action(Box::new(keyboard::RevealFocus), cx)
+                                });
+                                Ok(())
+                            })
+                            .bg(u.group()),
+                        )
+                    }),
+            );
+        if !open || (fields.is_empty() && self.drafts.step.is_none()) {
             return root;
+        }
+        if fields.is_empty() {
+            let offer_example = self
+                .drafts
+                .editor
+                .as_ref()
+                .is_some_and(|initial| initial["body"] == d["body"]);
+            return root.child(
+                row()
+                    .child(u.small("暂无输入参数"))
+                    .when(offer_example, |r| {
+                        r.child(u.button("使用示例模板", |s, w, cx| {
+                            let d = &mut s.data["d"];
+                            let (fields, body) = example(kind(d));
+                            d["fields"] = fields;
+                            normalize(d, &s.cfg);
+                            s.reset_input("/d/body", body.into(), w, cx);
+                            s.bind_fields(w, cx);
+                            Ok(())
+                        }))
+                    }),
+            );
         }
         let defaults = fields.iter().any(|f| f[2] != true);
         root = root.child(
@@ -624,7 +754,11 @@ impl Settings {
         }
         col()
             .gap_2()
-            .child(section_title("通知内容"))
+            .child(if self.drafts.step.is_some() {
+                u.small("正文")
+            } else {
+                section_title("通知内容")
+            })
             .children(self.error_at("/d/body"))
             .child(self.input("/d/body").flex_none())
             .when(!fields.is_empty(), |r| {
@@ -650,14 +784,16 @@ impl Settings {
             }
             fx.retain(|v| *v != n);
             self.expanded.remove(&format!("fx{n}"));
-            if !self.expanded.iter().any(|k| k.starts_with("fx")) {
+            if self.drafts.step.is_none() && !self.expanded.iter().any(|k| k.starts_with("fx")) {
                 self.expanded.insert(format!("fx{}", fx[0]));
             }
         } else {
             fx.push(json!(n));
             fx.sort_by_key(|v| v.as_u64());
-            self.expanded.retain(|k| !k.starts_with("fx"));
-            self.expanded.insert(format!("fx{n}"));
+            if self.drafts.step.is_none() {
+                self.expanded.retain(|k| !k.starts_with("fx"));
+                self.expanded.insert(format!("fx{n}"));
+            }
         }
         self.start = Instant::now();
         self.init_effects(w, cx)
@@ -683,12 +819,75 @@ impl Settings {
         self.note("已提交预览");
         Ok(())
     }
+    fn content_step(&self, d: &Value) -> Div {
+        let u = &self.ui;
+        let t = kind(d);
+        let basic = col()
+            .child(section_title("基本信息").mb_3())
+            .child(
+                row()
+                    .items_start()
+                    .child(
+                        col()
+                            .w(px(80.))
+                            .child("触发器名称")
+                            .child(u.small("必填").text_color(u.accent())),
+                    )
+                    .child(
+                        grow()
+                            .children(self.error_at("/d/name"))
+                            .child(self.input("/d/name").flex_none()),
+                    ),
+            )
+            .children(self.error_at("/d/source"))
+            .when(t != 0 || self.cfg["httpOn"] == false, |r| {
+                r.child(self.source_form(d).mt_3())
+            });
+        let message = col()
+            .mt_5()
+            .pt_5()
+            .border_t_1()
+            .border_color(u.line())
+            .child(section_title("通知消息").mb_3())
+            .child(
+                row()
+                    .items_start()
+                    .gap_6()
+                    .child(self.body_form().flex_1())
+                    .child(
+                        self.effect_summary()
+                            .w(px(if self.layout.compact { 244. } else { 300. }))
+                            .flex_none(),
+                    ),
+            )
+            .when(t != 3, |r| r.child(self.fields(d)));
+        col()
+            .max_w(px(980.))
+            .child(
+                row().mt_2().mb_6().child(h2("新建触发器")).child(
+                    row()
+                        .gap_2()
+                        .child(u.symbol(t, 22.).rounded_full())
+                        .child(u.small(SOURCE_TITLES[t])),
+                ),
+            )
+            .child(basic)
+            .child(message)
+    }
+
     pub(super) fn editor(&self, i: Option<usize>) -> Div {
+        let step = self.drafts.step;
+        if step == Some(Step::Source) {
+            return self.pick();
+        }
         let d = &self.data["d"];
         let u = &self.ui;
         let t = kind(d);
         let enabled = d["enabled"] == true;
         let fx = arr(&d["fx"]);
+        if step == Some(Step::Content) {
+            return self.content_step(d);
+        }
         let title = if self.data["copy"] == true {
             format!("复制 {}", SOURCE_TITLES[t])
         } else if i.is_some() {
@@ -696,33 +895,44 @@ impl Settings {
         } else {
             SOURCE_TITLES[t].to_owned()
         };
-        let mut page = col()
-            .child(
-                self.mark(
-                    "基本信息",
-                    row()
-                        .mb_4()
-                        .child(u.symbol(t, 36.).rounded_full())
-                        .child(h2(title))
-                        .child("启用")
-                        .child(u.switch(enabled, move |s, _, _| {
-                            s.data["d"]["enabled"] = json!(!enabled);
-                            Ok(())
-                        })),
-                ),
-            )
-            .child(form_row(
-                "名称",
-                col()
-                    .gap_1()
-                    .children(self.error_at("/d/name"))
-                    .child(self.input("/d/name").flex_none()),
+        let mut page = col();
+        if step.is_none() {
+            page = page
+                .child(
+                    self.mark(
+                        "基本信息",
+                        row()
+                            .mb_4()
+                            .child(u.symbol(t, 36.).rounded_full())
+                            .child(h2(title))
+                            .child("启用")
+                            .child(u.switch(enabled, move |s, _, _| {
+                                s.data["d"]["enabled"] = json!(!enabled);
+                                Ok(())
+                            })),
+                    ),
+                )
+                .child(form_row(
+                    "名称",
+                    col()
+                        .gap_1()
+                        .children(self.error_at("/d/name"))
+                        .child(self.input("/d/name").flex_none()),
+                ))
+                .children(self.error_at("/d/source"))
+                .child(self.source_form(d).mt_3())
+                .when(t != 3, |r| r.child(self.mark("输入参数", self.fields(d))))
+                .child(self.mark("通知内容", self.body_form().pt_5()));
+        }
+        page = page
+            .child(self.mark(
+                "通知效果",
+                if step.is_some() {
+                    h2("选择通知效果").mb_4()
+                } else {
+                    section_title("通知效果").pt_5().mb_2()
+                },
             ))
-            .children(self.error_at("/d/source"))
-            .child(self.source_form(d).mt_3())
-            .when(t != 3, |r| r.child(self.mark("输入参数", self.fields(d))))
-            .child(self.mark("通知内容", self.body_form().pt_5()))
-            .child(self.mark("通知效果", section_title("通知效果").pt_5().mb_2()))
             .children(self.error_at("/d/effects"));
         for (group, labels) in EFFECTS.chunks(3).enumerate() {
             let mut line = row().gap_3().mb_2();
@@ -761,6 +971,15 @@ impl Settings {
                 );
             }
             page = page.child(line);
+        }
+        if step == Some(Step::Effects) {
+            page = page.child(
+                row()
+                    .mt_5()
+                    .gap_2()
+                    .child(section_title("已选效果设置"))
+                    .child(u.small(format!("{} 项", fx.len()))),
+            );
         }
         let msg = sample(d);
         for n in fx.iter().filter_map(Value::as_u64).map(|n| n as usize) {
@@ -810,21 +1029,23 @@ impl Settings {
                         ),
                 );
             if open {
-                panel = panel.child(self.effect(n, &msg)).when(n == 5, |r| {
-                    r.child(
-                        u.click(
-                            u.small("内置素材 · vinish.dev · CC BY 4.0")
-                                .mt_3()
-                                .text_color(u.accent()),
-                            |_, _, _| media(json!(["animation-credits"])).map(|_| ()),
+                panel = panel
+                    .child(self.effect(n, &msg).when(step.is_some(), |r| r.ml_6()))
+                    .when(n == 5, |r| {
+                        r.child(
+                            u.click(
+                                u.small("内置素材 · vinish.dev · CC BY 4.0")
+                                    .mt_3()
+                                    .text_color(u.accent()),
+                                |_, _, _| media(json!(["animation-credits"])).map(|_| ()),
+                            )
+                            .hover(|r| r.underline()),
                         )
-                        .hover(|r| r.underline()),
-                    )
-                });
+                    });
             }
             page = page.child(self.mark(EFFECTS[n], panel));
         }
-        page.when(!self.layout.split, |r| {
+        page.when(step.is_none() && !self.layout.split, |r| {
             r.child(self.effect_summary().mt_3())
         })
     }
@@ -845,6 +1066,28 @@ impl Settings {
         let d = &self.data["d"];
         let msg = sample(d);
         let u = &self.ui;
+        if self.drafts.step == Some(Step::Content) {
+            let summary = if arr(&d["fx"]) == [json!(0)] {
+                format!("系统通知 · {}", self.effect_info(0))
+            } else {
+                effects(d)
+            };
+            return col().gap_2().child(u.small("实时预览")).child(
+                u.panel()
+                    .gap_2()
+                    .child(
+                        row()
+                            .gap_2()
+                            .child(icon(format!("effect{}", d["fx"][0]), 16.).text_color(u.quiet()))
+                            .child(u.small(summary).flex_1().min_w_0()),
+                    )
+                    .child(bold(msg[0].clone()).truncate())
+                    .child(div().child(msg[1].clone()).line_clamp(3))
+                    .when(arr(&d["fx"]).contains(&json!(3)) && msg[2] != msg[1], |r| {
+                        r.child(u.small(format!("弹幕：{}", msg[2])).line_clamp(2))
+                    }),
+            );
+        }
         u.panel()
             .gap_2()
             .child(section_title("效果预览"))
@@ -876,7 +1119,35 @@ impl Settings {
 }
 #[cfg(test)]
 mod tests {
-    use super::{check_content, draft, json, normalize, sample};
+    use super::{Step, check_content, draft, example, json, normalize, sample};
+    #[test]
+    fn wizard_reveals_the_step_with_the_invalid_control() {
+        for path in [
+            "/d/name",
+            "/d/source",
+            "/d/rule",
+            "/d/fields/0/0",
+            "/d/body",
+        ] {
+            assert_eq!(Step::for_error(path), Step::Content);
+        }
+        for path in ["/d/cfg/title", "/d/cfg/line", "/d/effects"] {
+            assert_eq!(Step::for_error(path), Step::Effects);
+        }
+    }
+
+    #[test]
+    fn example_parameters_are_opt_in() {
+        for t in 0..3 {
+            let mut d = draft(t, &json!({}), None);
+            let (fields, body) = example(t);
+            d["fields"] = fields;
+            d["body"] = json!(body);
+            normalize(&mut d, &json!({}));
+            check_content(&d).unwrap();
+            assert!(!sample(&d)[1].is_empty());
+        }
+    }
     #[test]
     fn locate_first_invalid_input_and_template() {
         let mut d = json!({"fields":[["x","ok",true],["x","abc",false,"number","wrong"]],"fx":[0,3],"body":"{missing}","cfg":{"title":"{bad}","line":"{bad}"}});
@@ -903,6 +1174,11 @@ mod tests {
             d["name"] = json!("新规则");
             d["id"] = json!("test");
             normalize(&mut d, &cfg);
+            assert_eq!(d["fields"], json!([]));
+            assert_eq!(d["fx"], json!([0]));
+            assert_eq!(d["cfg"]["seconds"], 4);
+            assert_eq!(d["enabled"], true);
+            crate::hooks::checked_fields(&d, Some(&json!({})), &mut (0, 0)).unwrap();
             assert!(!sample(&d)[1].is_empty());
             crate::hooks::validate(&json!([d])).unwrap();
             d["fx"] = json!([5]);

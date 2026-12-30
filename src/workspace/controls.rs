@@ -257,24 +257,6 @@ impl Ui {
             .hover(move |x| x.bg(hover))
             .active(move |r| r.bg(active))
     }
-    pub fn back_button(&self) -> Stateful<Div> {
-        let tint = self.tint();
-        self.click(
-            row()
-                .gap_1()
-                .h(px(32.))
-                .px_2()
-                .ml(-px(8.))
-                .rounded_md()
-                .text_color(self.accent())
-                .child(icon("chevron-left", 16.).text_color(self.accent()))
-                .child("我的触发器"),
-            back,
-        )
-        .hover(move |r| r.bg(tint))
-        .mb_2()
-        .w(px(110.))
-    }
     pub fn add_trigger(&self) -> Stateful<Div> {
         self.click(
             row()
@@ -506,12 +488,15 @@ impl Settings {
         } else {
             strv(&initial).to_owned()
         };
+        let body = self.multiline_body(path);
         let state = cx.new(|cx| {
             let mut input = InputState::new(w, cx)
                 .placeholder(hint.to_string())
                 .masked(path == "/form/password");
             if path == "/payload" {
                 input = input.multi_line(true).rows(5)
+            } else if body {
+                input = input.multi_line(true).rows(3)
             }
             input.default_value(text)
         });
@@ -581,8 +566,19 @@ impl Settings {
         .detach();
         self.inputs.insert(path.to_string(), state);
     }
+    fn multiline_body(&self, path: &str) -> bool {
+        path == "/d/body"
+            && (self.drafts.step.is_some()
+                || self
+                    .drafts
+                    .editor
+                    .as_ref()
+                    .is_some_and(|d| strv(&d["body"]).contains('\n')))
+    }
+
     pub(super) fn input(&self, path: &str) -> Div {
         let multi = path == "/payload";
+        let body = self.multiline_body(path);
         self.ui.reveal(
             div()
                 .min_w_0()
@@ -591,7 +587,13 @@ impl Settings {
                     path == "/search" || path == "/form/rename" || path.starts_with("/d/fields/"),
                     |r| r.flex_1(),
                 )
-                .h(px(if multi { 132. } else { 36. }))
+                .h(px(if multi {
+                    132.
+                } else if body {
+                    100.
+                } else {
+                    36.
+                }))
                 .bg(if path == "/search" {
                     self.ui.group()
                 } else {
@@ -624,6 +626,7 @@ impl Settings {
                     Input::new(&self.inputs[path])
                         .appearance(false)
                         .w_full()
+                        .when(body, |i| i.h_full())
                         .when(multi, |i| i.h_full().font_family("Menlo")),
                 )
                 .when(self.ui.focused_input.as_deref() == Some(path), |r| {

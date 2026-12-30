@@ -482,10 +482,7 @@ impl Settings {
     }
     pub(super) fn pick(&self) -> Div {
         let u = &self.ui;
-        let mut page = col()
-            .max_w(px(720.))
-            .child(u.back_button())
-            .child(h2("新建触发器").mb(px(16.)));
+        let mut page = col().max_w(px(720.)).child(h2("新建触发器").mb(px(16.)));
         for (t, name) in SOURCE_TITLES.into_iter().enumerate() {
             let (notice, service) = source_choice(&self.cfg, t);
             let hover = u.hover();
@@ -507,7 +504,7 @@ impl Settings {
                             r.child(u.small(text).text_color(u.warning()))
                         })
                         .child(u.arrow(false)),
-                    move |s, w, cx| s.edit(None, t, service, false, w, cx),
+                    move |s, w, cx| s.pick_source(t, service, w, cx),
                 )
                 .hover(move |r| r.bg(hover))
                 .active(move |r| r.bg(pressed)),
@@ -795,11 +792,15 @@ impl Settings {
             _ => ("外部服务器", strv(&service["address"]).to_owned()),
         };
         let value = |text: String| grow().font_family("Menlo").text_size(px(13.)).child(text);
+        let command = (t == 0).then(|| curl_example(&address, &payload(d)));
         let mut info = block.child(
             line(label)
                 .child(value(address.clone()))
                 .when(!address.is_empty(), |r| {
                     r.child(u.tool("copy", "复制地址", copy(address)))
+                })
+                .when_some(command, |r, cmd| {
+                    r.child(u.button("复制终端命令", copy(cmd)))
                 }),
         );
         if t == 0 {

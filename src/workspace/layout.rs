@@ -63,7 +63,8 @@ impl Settings {
     pub(super) fn anchor_rows(&self, list: Div) -> Div {
         let scroll = self.scroll.clone();
         let anchor = self.row_anchor.clone();
-        let inline_summary = matches!(self.page, Page::Edit(_)) && !self.layout.split;
+        let inline_summary =
+            matches!(self.page, Page::Edit(_)) && self.drafts.step.is_none() && !self.layout.split;
         list.on_children_prepainted(move |rows, w, _| {
             // The editor summary moves into a separate rail in wide windows.
             let rows = &rows[..rows.len().saturating_sub(usize::from(inline_summary))];
@@ -146,6 +147,66 @@ impl Settings {
         }
         section.pending.set(true);
         cx.notify();
+    }
+
+    pub(super) fn step_bar(&self, step: Step) -> Div {
+        let u = &self.ui;
+        let mut bar = row()
+            .px(px(self.layout.padding))
+            .py_2()
+            .border_b_1()
+            .border_color(u.line())
+            .child(
+                u.tool(
+                    "chevron-left",
+                    if step == Step::Source {
+                        "返回我的触发器"
+                    } else {
+                        "上一步"
+                    },
+                    move |s, w, cx| {
+                        match step {
+                            Step::Source => return back(s, w, cx),
+                            Step::Content => s.show_step(Step::Source, w),
+                            Step::Effects => s.show_step(Step::Content, w),
+                        }
+                        Ok(())
+                    },
+                )
+                .ml(-px(8.))
+                .size(px(30.)),
+            );
+        for (i, label) in ["触发方式", "通知内容", "通知效果"].into_iter().enumerate() {
+            let current = i == step as usize;
+            let done = i < step as usize;
+            if i > 0 {
+                bar = bar.child(div().w(px(24.)).h(px(1.)).bg(u.line()));
+            }
+            bar = bar.child(
+                row()
+                    .gap_2()
+                    .text_color(if current { u.accent() } else { u.quiet() })
+                    .child(
+                        row()
+                            .size(px(22.))
+                            .justify_center()
+                            .rounded_full()
+                            .bg(if current {
+                                u.selected()
+                            } else if done {
+                                u.tint()
+                            } else {
+                                u.group()
+                            })
+                            .when(current, |r| r.text_color(rgb(0xffffff)))
+                            .when(done, |r| r.child(icon("check", 14.).text_color(u.accent())))
+                            .when(!done, |r| r.child((i + 1).to_string())),
+                    )
+                    .child(label)
+                    .when(current, |r| r.font_weight(FontWeight::SEMIBOLD)),
+            );
+        }
+        bar
     }
 
     pub(super) fn section_bar(&self) -> Div {

@@ -10,6 +10,7 @@ pub(super) enum Leave {
 
 #[derive(Default)]
 pub(super) struct Drafts {
+    pub step: Option<Step>,
     pub editor: Option<Value>,
     pub service: Option<Value>,
     pub pending: Option<Leave>,
@@ -18,6 +19,10 @@ pub(super) struct Drafts {
 }
 
 impl Drafts {
+    pub(super) fn can_commit_editor(&self) -> bool {
+        matches!(self.step, None | Some(Step::Effects))
+    }
+
     fn dirty(&self, data: &Value, target: Leave) -> bool {
         if self
             .service
@@ -110,6 +115,8 @@ impl Settings {
         let u = &self.ui;
         let title = if self.drafts.service.is_some() {
             "保存服务设置的修改？"
+        } else if !self.drafts.can_commit_editor() {
+            "放弃新建触发器？"
         } else {
             "保存触发器的修改？"
         };
@@ -139,7 +146,15 @@ impl Settings {
                                     })
                                     .track_focus(&self.keys.resume),
                                 )
-                                .child(u.primary("保存", |s, w, cx| s.resolve_leave(true, w, cx))),
+                                .when(
+                                    self.drafts.service.is_some()
+                                        || self.drafts.can_commit_editor(),
+                                    |r| {
+                                        r.child(u.primary("保存", |s, w, cx| {
+                                            s.resolve_leave(true, w, cx)
+                                        }))
+                                    },
+                                ),
                         ),
                 ),
         )
@@ -152,6 +167,9 @@ impl Settings {
         w: &mut Window,
         cx: &mut Cx,
     ) -> Done {
+        if self.drafts.step.is_some() && path.starts_with("/d/") {
+            self.show_step(Step::for_error(path), w);
+        }
         let scroll = if self.modal.is_some() {
             &self.dialog_scroll
         } else {
@@ -186,7 +204,17 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drafts, Leave, Page, json};
+    use super::{Drafts, Leave, Page, Step, json};
+    #[test]
+    fn creation_requires_the_effects_step_but_single_page_editing_does_not() {
+        let mut drafts = Drafts::default();
+        assert!(drafts.can_commit_editor());
+        for step in [Step::Source, Step::Content, Step::Effects, Step::Content] {
+            drafts.step = Some(step);
+            assert_eq!(drafts.can_commit_editor(), step == Step::Effects);
+        }
+    }
+
     #[test]
     fn nested_drafts_guard_only_the_scope_being_left() {
         let mut data = json!({"d":{"name":"A"},"form":{"port":1883}});
