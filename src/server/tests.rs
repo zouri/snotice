@@ -5,6 +5,48 @@ fn service() -> Service {
 }
 
 #[test]
+fn http_log_details() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let s = Arc::new(service());
+            let peer = "127.0.0.1:63606".parse().unwrap();
+            let req = Request::get("/probe?token=secret")
+                .header("Origin", "https://example.org")
+                .header("User-Agent", "test-agent")
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let (reply, entry) = logged_dispatch(s.clone(), peer, req).await;
+            assert_eq!(reply.status(), 403);
+            let row = json!(entry);
+            assert_eq!(row["path"], "/other");
+            assert_eq!(
+                row["http"],
+                json!({
+                    "path": "/probe",
+                    "origin": "https://example.org",
+                    "user_agent": "test-agent",
+                    "reason": "Origin not allowed."
+                })
+            );
+            assert!(!row.to_string().contains("secret"));
+            for (uri, status, reason) in [
+                ("/probe", 404, Some("Endpoint not found")),
+                ("/api/status", 200, None),
+            ] {
+                let req = Request::get(uri).body(axum::body::Body::empty()).unwrap();
+                let (_, entry) = logged_dispatch(s.clone(), peer, req).await;
+                assert_eq!(entry.code, status);
+                let http = entry.http.unwrap();
+                assert_eq!(http.reason.as_deref(), reason);
+                assert!(http.origin.is_none() && http.user_agent.is_none());
+            }
+        });
+}
+
+#[test]
 fn hook_access_and_validation() {
     let mut s = service();
     s.config["hooks"] = json!([{"id":"build","type":0,"enabled":true,"fields":[["name","demo",true]]},

@@ -489,17 +489,37 @@ impl Settings {
                                     .child(u.small(strv(&l["time"]).to_owned())),
                             )
                             .when(open, |r| {
+                                let http = &l["http"];
+                                let details = if http.is_object() {
+                                    let mut panel = u.panel().gap_1();
+                                    if let Some(reason) = http["reason"].as_str() {
+                                        panel = panel.child(
+                                            div()
+                                                .text_color(u.danger())
+                                                .child(format!("拒绝原因：{reason}")),
+                                        );
+                                    }
+                                    panel.child(format!(
+                                        "请求路径：{}\n来源地址：{}\nOrigin：{}\nUser-Agent：{}",
+                                        strv(&http["path"]),
+                                        strv(&l["peer"]),
+                                        http["origin"].as_str().unwrap_or("未提供"),
+                                        http["user_agent"].as_str().unwrap_or("未提供")
+                                    ))
+                                } else {
+                                    u.panel().child(format!(
+                                        "{}\n{}",
+                                        strv(&l["path"]),
+                                        strv(&l["peer"])
+                                    ))
+                                };
                                 r.child(format!(
                                     "{} · {} · {:.2} ms",
                                     strv(&l["method"]),
                                     l["code"],
                                     l["elapsed_ms"].as_f64().unwrap_or_default()
                                 ))
-                                .child(u.panel().child(format!(
-                                    "{}\n{}",
-                                    strv(&l["path"]),
-                                    strv(&l["peer"])
-                                )))
+                                .child(details)
                             }),
                         move |s, _, _| {
                             s.toggle(id.clone());

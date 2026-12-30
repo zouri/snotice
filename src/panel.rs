@@ -152,6 +152,7 @@ fn test_trigger(request: &Value) -> Result<(), String> {
             (400, json!({"error":"请求体不是有效的 JSON"}))
         };
         prefs::record(prefs::RequestLog {
+            http: None,
             time: chrono::Local::now().format("%H:%M:%S").to_string(),
             code,
             method: method.into(),
@@ -378,6 +379,7 @@ mod tests {
         }
         assert!(respond(json!(["other"]))["error"].is_string());
         let entry = prefs::RequestLog {
+            http: None,
             hook: None,
             code: 403,
             time: "12:30:00".into(),

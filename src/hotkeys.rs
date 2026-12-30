@@ -96,6 +96,7 @@ pub fn fire(id: i32) {
         let start = std::time::Instant::now();
         let (code, _) = hooks::fire(&rule, &json!({}), &config, &triggers::PENDING).await;
         prefs::record(prefs::RequestLog {
+            http: None,
             time: chrono::Local::now().format("%H:%M:%S").to_string(),
             code,
             method: "HOTKEY".into(),

@@ -275,6 +275,7 @@ pub(super) fn dispatch(id: &str, method: &'static str, peer: String, path: Strin
         {
             let code = hooks::fire(rule, &body, &config, &super::PENDING).await.0;
             prefs::record(prefs::RequestLog {
+                http: None,
                 time: chrono::Local::now().format("%H:%M:%S").to_string(),
                 code,
                 peer: peer.clone(),

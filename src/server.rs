@@ -34,8 +34,16 @@ fn now() -> String {
 fn failure(error: &str) -> Value {
     json!({"success":false,"error":error})
 }
+#[derive(Clone)]
+struct Rejection(String);
+
 fn response(status: u16, body: Value) -> Response {
-    (StatusCode::from_u16(status).unwrap(), Json(body)).into_response()
+    let reason = body.get("error").and_then(Value::as_str).map(str::to_owned);
+    let mut reply = (StatusCode::from_u16(status).unwrap(), Json(body)).into_response();
+    if let Some(reason) = reason {
+        reply.extensions_mut().insert(Rejection(reason));
+    }
+    reply
 }
 pub(crate) fn rules(raw: &str) -> Result<Vec<IpNet>, String> {
     raw.split(',')
@@ -179,6 +187,36 @@ async fn handle(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
+    let (reply, entry) = logged_dispatch(service, peer, req).await;
+    crate::prefs::record(entry);
+    reply
+}
+
+fn log_text(value: &str) -> String {
+    let mut text: String = value.chars().take(1024).collect();
+    if text.len() < value.len() {
+        text.push('…');
+    }
+    text
+}
+
+async fn logged_dispatch(
+    service: Arc<Service>,
+    peer: SocketAddr,
+    req: Request,
+) -> (Response, crate::prefs::RequestLog) {
+    let headers = req.headers();
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .map(|v| log_text(&String::from_utf8_lossy(v.as_bytes())))
+    };
+    let mut http = crate::prefs::HttpDetails {
+        path: log_text(req.uri().path()),
+        origin: header("origin"),
+        user_agent: header("user-agent"),
+        reason: None,
+    };
     let path = match req.uri().path() {
         p @ ("/api/status" | "/api/mcp") => p,
         p if crate::hooks::path_id(p).is_some() => p,
@@ -188,8 +226,13 @@ async fn handle(
     let time = chrono::Local::now().format("%H:%M:%S").to_string();
     let method = format!("{:.8}", req.method().as_str());
     let start = Instant::now();
-    let reply = dispatch(service, peer, req).await;
-    crate::prefs::record(crate::prefs::RequestLog {
+    let mut reply = dispatch(service, peer, req).await;
+    http.reason = reply
+        .extensions_mut()
+        .remove::<Rejection>()
+        .map(|r| log_text(&r.0));
+    let entry = crate::prefs::RequestLog {
+        http: Some(http),
         hook: crate::hooks::path_id(&path).map(str::to_owned),
         code: reply.status().as_u16(),
         time,
@@ -197,8 +240,8 @@ async fn handle(
         path,
         peer: peer.to_string(),
         elapsed_ms: start.elapsed().as_secs_f64() * 1000.,
-    });
-    reply
+    };
+    (reply, entry)
 }
 async fn dispatch(service: Arc<Service>, peer: SocketAddr, req: Request) -> Response {
     let ip = peer.ip().to_canonical();

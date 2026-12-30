@@ -15,7 +15,16 @@ struct Store {
 }
 const SOUNDS: [&str; 4] = ["Default", "Glass", "Ping", "Pop"];
 #[derive(Clone, serde::Serialize)]
+pub struct HttpDetails {
+    pub path: String,
+    pub origin: Option<String>,
+    pub user_agent: Option<String>,
+    pub reason: Option<String>,
+}
+#[derive(Clone, serde::Serialize)]
 pub struct RequestLog {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http: Option<HttpDetails>,
     #[serde(default)]
     pub hook: Option<String>,
     pub code: u16,
