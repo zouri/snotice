@@ -119,7 +119,8 @@ impl Settings {
             (MediaTab::Sounds, "提示音", "effect4"),
             (MediaTab::Animations, "动画特效", "effect5"),
         ] {
-            if key == MediaTab::Animations && !crate::platform::effect_ids().contains(&5) {
+            if key == MediaTab::Animations && !crate::platform::desktop().effect_ids().contains(&5)
+            {
                 continue;
             }
             let active = key == tab;
@@ -154,7 +155,7 @@ impl Settings {
         }
         let mut page = col().child(row().child(h2("素材管理"))).child(
             row().mt_4().justify_between().child(tabs).when(
-                sounds || crate::platform::CUSTOM_MOVIES,
+                sounds || crate::platform::desktop().custom_movies(),
                 |r| {
                     r.child(u.primary(
                         if sounds {
@@ -192,7 +193,7 @@ impl Settings {
             builtins = builtins.child(self.animation_row(id.into(), name));
         }
         page = page
-            .when(crate::platform::CUSTOM_MOVIES, |p| {
+            .when(crate::platform::desktop().custom_movies(), |p| {
                 p.child(h3("自定义动画")).child(custom)
             })
             .child(h3("内置动画"))

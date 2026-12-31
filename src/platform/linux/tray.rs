@@ -68,7 +68,7 @@ impl ksni::Tray for Tray {
     }
 }
 pub fn install() -> Result<(), String> {
-    if gpui::guess_compositor() == "Headless" {
+    if crate::platform::desktop() == crate::platform::Desktop::Headless {
         return Err("需要 X11 或 Wayland 图形会话".into());
     }
     if super::x11() {

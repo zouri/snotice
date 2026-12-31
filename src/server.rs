@@ -20,6 +20,7 @@ use tokio::sync::Semaphore;
 mod tests;
 
 struct Service {
+    desktop: crate::platform::Desktop,
     config: Value,
     tools: Value,
     started: String,
@@ -58,18 +59,47 @@ pub(crate) fn rules(raw: &str) -> Result<Vec<IpNet>, String> {
 
 impl Service {
     fn new(port: u16, allowed: Vec<IpNet>) -> Self {
+        Self::for_desktop(port, allowed, crate::platform::desktop())
+    }
+    fn for_desktop(port: u16, allowed: Vec<IpNet>, desktop: crate::platform::Desktop) -> Self {
+        let mut tools: Vec<Value> = serde_json::from_str(include_str!("tools.json")).unwrap();
+        if !desktop.overlays() {
+            let notify = tools
+                .iter_mut()
+                .find(|t| t["name"] == "snotice_send_notification")
+                .unwrap();
+            let schema = &mut notify["inputSchema"];
+            schema["properties"]
+                .as_object_mut()
+                .unwrap()
+                .retain(|key, _| {
+                    matches!(
+                        key.as_str(),
+                        "title" | "message" | "priority" | "icon" | "payload"
+                    )
+                });
+            schema["required"] = json!(["title", "message"]);
+        }
         Self {
+            desktop,
             config: notification::config(port),
             port,
             allowed,
             started: now(),
             clock: Instant::now(),
-            tools: serde_json::from_str(include_str!("tools.json")).unwrap(),
+            tools: Value::Array(tools),
             pending: Semaphore::new(16),
         }
     }
     fn status(&self) -> Value {
-        json!({"success":true,"running":true,"port":self.port,"uptimeSeconds":self.clock.elapsed().as_secs(),"startedAt":self.started})
+        json!({
+            "success":true,
+            "running":true,
+            "port":self.port,
+            "uptimeSeconds":self.clock.elapsed().as_secs(),
+            "startedAt":self.started,
+            "capabilities":self.desktop.capabilities()
+        })
     }
     fn settings(&self) -> Value {
         #[cfg(test)]
@@ -117,16 +147,16 @@ impl Service {
             }
             _ => {}
         }
-        if !crate::platform::supports_payload(&payload) {
+        let Ok(delivery) = notification::Delivery::prepare(self.desktop, payload) else {
             return (
                 501,
                 failure("Notification effect is not supported on this platform."),
             );
-        }
+        };
         let Ok(_permit) = self.pending.try_acquire() else {
             return (503, failure("Too many pending notifications."));
         };
-        match notification::send(payload).await {
+        match delivery.send().await {
             200 => (
                 200,
                 json!({"success":true,"message":"Notification sent","timestamp":now()}),

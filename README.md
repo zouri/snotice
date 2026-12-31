@@ -73,9 +73,17 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
   -d '{"project":"SNotice","version":"1.2.0"}'
 ```
 
+`GET /api/status` 和 MCP 的 `snotice_get_status` 都返回 `capabilities`。例如，原生 Wayland 会话返回：
+
+```json
+{"session":"wayland","effectIds":[0,4],"globalShortcuts":false,"customMovies":false}
+```
+
+`effectIds` 对应触发器的效果编号：0 系统通知、1 边缘闪光、2 全屏闪光、3 弹幕、4 提示音、5 动画。它表示当前桌面后端支持的功能，不代表用户已启用通道、系统已授权或素材存在。触发时先过滤关闭的通道，再检查剩余组合；若含不支持的效果，整组返回 501，不投递其中任何一项。
+
 覆盖层类别为 `flash_full`、`flash_edge`、`barrage`。边缘效果可选 sweep、pulse、dual、dash、corner、rainbow。显示位置可选 primary、cursor、all。同类动画相互替换，不同类别可同时显示。
 
-`POST /api/mcp` 接收单次 JSON-RPC 请求，支持 initialize、ping、notifications/initialized、tools/list 和 tools/call。工具定义见 [tools.json](src/tools.json)，不提供 SSE 会话。
+`POST /api/mcp` 接收单次 JSON-RPC 请求，支持 initialize、ping、notifications/initialized、tools/list 和 tools/call。工具定义以当前会话的 `tools/list` 为准；不支持浮窗时会从 [tools.json](src/tools.json) 的基础定义中移除相关参数，并要求系统通知填写正文，不提供 SSE 会话。
 
 ## 自定义触发器
 

@@ -141,7 +141,7 @@ impl Settings {
                     }
                 }))
         };
-        let overlays = crate::platform::effect_ids().contains(&1);
+        let overlays = crate::platform::desktop().overlays();
         col()
             .child(h2("通用设置"))
             .child(h3("应用"))
@@ -254,6 +254,11 @@ impl Settings {
         }
     }
     pub(super) fn status_error(&self, d: &Value) -> &str {
+        if d["enabled"] == true
+            && let Some(issue) = crate::platform::desktop().rule_issue(d, &self.cfg)
+        {
+            return issue;
+        }
         if kind(d) == 3
             && d["enabled"] == true
             && arr(&self.runtime["hotkeyErrors"]).contains(&d["shortcut"])
@@ -487,7 +492,7 @@ impl Settings {
             "按下指定组合键时触发提醒。",
         ];
         for (t, name) in SOURCE_TITLES.into_iter().enumerate() {
-            if t == 3 && !crate::platform::supports_shortcuts() {
+            if t == 3 && !crate::platform::desktop().shortcuts() {
                 continue;
             }
             let (notice, _) = source_choice(&self.cfg, t);

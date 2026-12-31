@@ -1021,7 +1021,9 @@ impl Settings {
         if let Some(n) = fx {
             rule["fx"] = json!([n])
         }
-        if arr(&rule["fx"]).contains(&json!(5))
+        if crate::platform::desktop().custom_movies()
+            && self.cfg["showAnimation"] != false
+            && arr(&rule["fx"]).contains(&json!(5))
             && let Some(file) = strv(&rule["cfg"]["animation"]).strip_prefix("custom:")
             && !arr(&media(json!(["animation-files"]))?["custom"])
                 .iter()
@@ -1163,7 +1165,7 @@ impl Settings {
             3
         };
         // Rules imported from another desktop must still allow removing unavailable effects.
-        let available = crate::platform::effect_ids();
+        let available = crate::platform::desktop().effect_ids();
         let visible: Vec<_> = (0..EFFECTS.len())
             .filter(|n| available.contains(n) || fx.contains(&json!(n)))
             .collect();

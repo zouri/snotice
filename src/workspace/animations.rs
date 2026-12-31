@@ -487,7 +487,7 @@ impl Settings {
                     .flex_1()
                     .min_w_0(),
                 )
-                .when(crate::platform::CUSTOM_MOVIES, |r| {
+                .when(crate::platform::desktop().custom_movies(), |r| {
                     r.child(
                         u.button("导入透明视频…", |s, _, cx| {
                             let rx = sounds::pick(MediaTab::Animations, None);

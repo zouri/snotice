@@ -7,9 +7,10 @@
 - Cargo 工作区包含桌面应用 `snotice` 和独立库 `snotice-core`。核心不依赖 GPUI、原生编译脚本或系统事件循环，不允许 unsafe 代码。运行 `cargo test --locked -p snotice-core` 可单独验证。
 - `core/src/hooks.rs` 负责模板、规则校验和效果参数生成；`core/src/notification.rs` 处理通知默认值和参数规范化。快捷键文本解析不涉及 Carbon 键码。
 - `core/src/storage.rs` 优先读取 SNOTICE_CONFIG，否则使用系统配置目录下的 net.zouri.snotice/config.json。写入使用同目录临时文件原子替换。
+- `src/platform/mod.rs` 识别桌面会话，`core/src/desktop.rs` 定义能力及效果投递目标。编辑器、HTTP 状态和 MCP 工具描述共用这些能力。触发器与预览先按用户通道开关生成消息，再为整组消息构造 `Delivery`，全部通过后才并发投递。预检不保证运行时权限、设备或素材可用。
 - `src/platform` 是桌面端原生调用入口。macOS 的 AppKit 绑定、Carbon 快捷键和 Swift 桥接代码集中在 `src/platform/macos`。托盘和窗口操作仍由主线程驱动。
 - Windows 父进程在 GPUI 主线程创建隐藏的 Win32 窗口，复用消息循环处理托盘、Explorer 重启和全局快捷键。IPC 线程把注册请求同步交给窗口线程。设置子进程使用同一可执行文件和管道，不创建托盘或监听端口。
-- Windows 使用 Shell_NotifyIconW 提交通知，提交成功不保证系统显示。支持的效果编号由平台声明，编辑器和投递前检查共用同一列表。
+- Windows 使用 Shell_NotifyIconW 提交通知，提交成功不保证系统显示。
 
 - Linux 父进程通过 ksni 提供 StatusNotifierItem 托盘，通过会话 D-Bus 调用桌面通知服务。X11 下单独的连接监听快捷键和 RandR 变化，事件通过现有命令队列交给主线程；Shape 空输入区让浮窗不拦截点击。关闭最后一个 GPUI 窗口会终止 X11 事件循环，因此空闲时取消映射并缩小窗口。Wayland 不注册全局按键，也不创建浮窗。设置子进程仅通过 IPC 触发通知和预览。
 

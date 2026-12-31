@@ -244,3 +244,43 @@ fn overlay_selection_and_validation() {
         assert!(notification::normalize(&invalid, &cfg).is_err());
     }
 }
+
+#[test]
+fn wayland_mcp_schema_and_status_agree_with_preflight() {
+    use crate::platform::Desktop;
+    let s = Service::for_desktop(38761, vec![], Desktop::Wayland);
+    let caps = &s.status()["capabilities"];
+    assert_eq!(caps["session"], "wayland");
+    assert_eq!(caps["effectIds"], json!([0, 4]));
+    assert_eq!(caps["globalShortcuts"], false);
+    let schema = &s.tools[0]["inputSchema"];
+    assert_eq!(schema["required"], json!(["title", "message"]));
+    assert!(schema["properties"].get("category").is_none());
+    assert!(schema["properties"].get("edgeStyle").is_none());
+    let x11 = Service::for_desktop(38761, vec![], Desktop::X11);
+    assert!(x11.tools[0]["inputSchema"]["properties"]["category"].is_object());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let status = s
+            .rpc(&json!({"method":"tools/call","id":1,"params":{"name":"snotice_get_status"}}))
+            .await
+            .unwrap();
+        assert_eq!(
+            status["result"]["structuredContent"]["body"]["capabilities"],
+            *caps
+        );
+        let _busy = s.pending.try_acquire_many(16).unwrap();
+        assert_eq!(
+            s.notify(&json!({"title":"test","category":"flash_full"}))
+                .await
+                .0,
+            501
+        );
+        assert_eq!(
+            s.notify(&json!({"title":"test","message":"body"})).await.0,
+            503
+        );
+    });
+}

@@ -93,7 +93,7 @@
   },
   {
     "name": "snotice_get_status",
-    "description": "Read server status, port, and uptime.",
+    "description": "Read server status, port, uptime, and desktop capabilities.",
     "inputSchema": {
       "type": "object",
       "properties": {},

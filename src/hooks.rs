@@ -1,7 +1,15 @@
-use crate::notification;
+use crate::notification::Delivery;
 use serde_json::{Value, json};
 pub use snotice_core::hooks::*;
 use tokio::sync::Semaphore;
+
+fn prepare(payloads: Vec<Value>) -> Result<Vec<Delivery>, &'static str> {
+    let desktop = crate::platform::desktop();
+    payloads
+        .into_iter()
+        .map(|payload| Delivery::prepare(desktop, payload))
+        .collect()
+}
 
 pub async fn fire(
     rule: &Value,
@@ -18,24 +26,25 @@ pub async fn fire(
         Ok(p) => p,
         Err(e) => return fail(400, &e),
     };
-    if !payloads.iter().all(crate::platform::supports_payload) {
-        return fail(501, "当前平台不支持所选通知效果");
-    }
+    let deliveries = match prepare(payloads) {
+        Ok(d) => d,
+        Err(reason) => return fail(501, reason),
+    };
     let Ok(_permit) = pending.try_acquire() else {
         return fail(503, "待处理通知过多");
     };
-    let code = send_all(payloads).await;
+    let code = send_all(deliveries).await;
     if code != 200 {
         return fail(code, "通知投递失败");
     }
     (200, json!({"success":true,"id":rule["id"]}))
 }
 
-async fn send_all(payloads: Vec<Value>) -> u16 {
+async fn send_all(deliveries: Vec<Delivery>) -> u16 {
     // A pending system permission prompt must not hold up the other effects.
     let mut tasks = tokio::task::JoinSet::new();
-    for payload in payloads {
-        tasks.spawn(notification::send(payload));
+    for delivery in deliveries {
+        tasks.spawn(delivery.send());
     }
     let mut code = 200;
     while let Some(result) = tasks.join_next().await {
@@ -61,15 +70,13 @@ pub fn sample(mut rule: Value) -> Result<(), String> {
     if payloads.is_empty() {
         return Err("通知通道已关闭".into());
     }
-    if !payloads.iter().all(crate::platform::supports_payload) {
-        return Err("当前平台不支持所选通知效果".into());
-    }
+    let deliveries = prepare(payloads)?;
     let permit = crate::triggers::PENDING
         .try_acquire()
         .map_err(|_| "待处理通知过多")?;
     crate::triggers::runtime()?.spawn(async move {
         let _permit = permit;
-        send_all(payloads).await;
+        send_all(deliveries).await;
     });
     Ok(())
 }

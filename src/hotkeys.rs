@@ -17,7 +17,7 @@ pub fn apply(active: &mut HashSet<i32>, rules: &Value, save: bool) -> Result<Vec
             .iter()
             .filter(|r| r["type"] == 3 && r["enabled"] == true)
         {
-            if !crate::platform::supports_shortcuts() {
+            if !crate::platform::desktop().shortcuts() {
                 // Keep existing X11 rules editable when opening the same config on Wayland.
                 failed.push(rule["shortcut"].as_str().unwrap_or_default().to_owned());
                 continue;

@@ -23,7 +23,7 @@ pub const MONOSPACE: &str = "DejaVu Sans Mono";
 pub const COPY_REQUEST: &str = "复制 cURL";
 
 pub fn x11() -> bool {
-    gpui::guess_compositor() == "X11"
+    super::desktop() == super::Desktop::X11
 }
 pub fn shortcut_label(key: &str) -> String {
     key.replace('⌃', "Ctrl+")

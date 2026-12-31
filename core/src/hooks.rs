@@ -136,7 +136,7 @@ pub const ANIMATION_POSITIONS: [(&str, &str); 5] = [
 ];
 pub const DEFAULT_ANIMATION_SIZE: u64 = 42;
 
-fn valid_animation(id: &str) -> bool {
+pub(crate) fn valid_animation(id: &str) -> bool {
     ANIMATIONS.iter().any(|(key, _)| id == *key)
         || id.strip_prefix("custom:").is_some_and(|file| {
             file.len() <= 1024
@@ -144,6 +144,16 @@ fn valid_animation(id: &str) -> bool {
                 && !file.contains(['/', '\0'])
                 && file.to_ascii_lowercase().ends_with(".mov")
         })
+}
+
+pub(crate) fn channel_enabled(effect: u64, config: &Value) -> bool {
+    match effect {
+        1 | 2 => config["showFlash"] != false,
+        3 => config["showBarrage"] != false,
+        4 => config["showSound"] != false,
+        5 => config["showAnimation"] != false,
+        _ => true,
+    }
 }
 
 pub fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec<Value>, String> {
@@ -200,7 +210,7 @@ pub fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec
                 raw["barrageDuration"] = json!(cfg["barrageTime"].as_u64().unwrap_or(6) * 1000);
             }
             4 => {
-                if config["showSound"] != false {
+                if channel_enabled(effect, config) {
                     let tone = match cfg["tone"].as_str() {
                         Some(id) => {
                             let (_, file) = id
@@ -233,7 +243,7 @@ pub fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec
                     .as_str()
                     .filter(|s| valid_animation(s))
                     .ok_or("请选择有效的动画特效")?;
-                if config["showAnimation"] != false {
+                if channel_enabled(effect, config) {
                     results.push(json!({
                         "category":"animation", "title":title, "message":"", "showSound":false,
                         "animation":asset, "display":config["display"],
@@ -281,9 +291,7 @@ pub fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec
             }
             _ => {}
         }
-        if matches!(effect, 1 | 2) && config["showFlash"] == false
-            || effect == 3 && config["showBarrage"] == false
-        {
+        if !channel_enabled(effect, config) {
             continue;
         }
         results.push(payload);
