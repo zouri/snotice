@@ -5,16 +5,13 @@ use serde_json::Value;
 use std::{cell::RefCell, io::Cursor, sync::Arc};
 
 pub(crate) fn builtin(id: &str) -> Option<&'static [u8]> {
-    #[cfg(any(windows, target_os = "linux", test))]
     match id {
-        "builtin:speed" => return Some(include_bytes!("../../assets/effects/speed.webp")),
-        "builtin:dragon" => return Some(include_bytes!("../../assets/effects/dragon.webp")),
-        "builtin:portal" => return Some(include_bytes!("../../assets/effects/portal.webp")),
-        "builtin:royal" => return Some(include_bytes!("../../assets/effects/royal.webp")),
-        _ => {}
+        "builtin:speed" => Some(include_bytes!("../../assets/effects/speed.webp")),
+        "builtin:dragon" => Some(include_bytes!("../../assets/effects/dragon.webp")),
+        "builtin:portal" => Some(include_bytes!("../../assets/effects/portal.webp")),
+        "builtin:royal" => Some(include_bytes!("../../assets/effects/royal.webp")),
+        _ => None,
     }
-    let _ = id;
-    None
 }
 
 fn frames(bytes: &'static [u8], alpha: f32) -> Option<impl Iterator<Item = RgbaImage>> {
@@ -37,7 +34,6 @@ fn frames(bytes: &'static [u8], alpha: f32) -> Option<impl Iterator<Item = RgbaI
     }))
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) fn preview(
     id: &str,
     owner: std::sync::Weak<str>,

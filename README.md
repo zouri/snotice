@@ -1,6 +1,6 @@
 # SNotice
 
-桌面通知服务。Rust 常驻进程接收 HTTP、MCP、UDP 组播和 MQTT 消息，调用系统通知或原生覆盖层。设置与日志共用按需启动的 GPUI 子进程，关窗后退出。
+桌面通知服务。Rust 常驻进程接收 HTTP、MCP、UDP 组播和 MQTT 消息，投递系统通知和桌面特效。macOS 常驻进程使用 AppKit，Windows 和 Linux X11 使用 GPUI 绘制浮窗。设置与日志共用按需启动的 GPUI 子进程，关窗后退出。
 
 完整桌面端最低支持 macOS 13，Windows x64 和 Linux 桌面端处于实验阶段。没有旧版配置导入、Agent Hooks 或审批接口。
 

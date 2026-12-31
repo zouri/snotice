@@ -249,6 +249,7 @@ fn respond_to(request: Value, events: &mpsc::Sender<Event>) -> Value {
             }
         }
         Some("stop") => {
+            #[cfg(not(target_os = "macos"))]
             crate::effects::reset();
             platform::stop_effects();
             Value::Null

@@ -23,14 +23,15 @@
 
 ## 父进程
 
-- src/main.rs 初始化 GPUI 事件循环、菜单栏和服务，不创建常驻设置窗口。`src/platform/macos/tray.rs` 通过 objc2 管理菜单栏和事件回调。
+- `src/main.rs` 在初始化 GPUI 前分流 macOS 父进程。`src/platform/macos/resident.rs` 运行 AppKit 的 NSApplication，启动完成后创建菜单栏并启动服务。菜单、快捷键和 IPC 命令异步投递到主队列，由 `resident_command` 处理。Windows 和 Linux 父进程仍由 GPUI 主线程执行相同的命令。macOS 只有 `--panel-child` 初始化 GPUI，父子进程仍共用同一可执行文件。
+- macOS 常驻对照测试：`python3 tests/resident_bench.py before/SNotice.app after/SNotice.app`。每次使用临时配置和独立回环端口，不打开设置。计时从创建进程前到读完首次成功的 `/api/status` 响应，不代表菜单首次可点击时间。两版各预热一次，再按 ABBA 顺序重复四组，比较就绪后 3 秒的 RSS 和物理内存占用中位数，最后各独立运行一次复测 30 秒空闲占用。
 - src/server.rs 在专用线程运行 Tokio 和 Axum，负责访问控制、REST 和 MCP。通知参数由核心校验，实际投递交给平台层。
 - src/triggers.rs 在父进程按需启动独立的 Tokio 工作线程，管理 IPv4 组播和 MQTT 订阅，不随 HTTP 重启。配置通过 panel.rs 传回父进程；连接状态变化只刷新已经打开的面板。网络触发器和快捷键共用通知校验、通道开关和投递流程。
 - src/hooks.rs 调用核心渲染规则并并发投递组合效果。HTTP 使用 POST /api/hooks/{id}；设备消息按服务 ID 和主题匹配。src/triggers/services.rs 管理多组播及多外部 MQTT 服务，同一服务共享连接，修改配置时只重建受影响的工作任务。
 - src/hotkeys.rs 管理全局快捷键（type 3），由父进程分别通过 macOS Carbon、Windows RegisterHotKey 或 X11 GrabKey 注册。按键事件使用空参数触发通知，不依赖 HTTP 或设置窗口。按平台键码计算变更，仅修改文本写法不会重新注册。保存时先注册新组合，写入成功后才释放旧组合；发生冲突或写入失败时撤销本次新增的注册。
 - src/triggers/local.rs 在父进程使用独立运行时承载内置 MQTT Broker，默认关闭，不持久化 MQTT 消息。开启局域网监听需要认证；关闭时销毁运行时和客户连接。服务配置及触发器模板不通过 MCP 公开。
-- `core/src/effects.rs` 计算时序，`src/effects` 在父进程 GPUI 主线程按显示器管理透明窗口，绘制闪光、边缘灯效、弹幕及 Windows 和 Linux X11 内置动画。同类替换，异类叠加。屏幕布局改变或停止时清空效果；空闲窗口在 macOS 关闭，在 Windows 和 X11 缩小并隐藏以保留事件循环。
-- `src/platform/macos/Overlay.swift` 处理 macOS 登录项、系统通知和透明视频面板。
+- Windows 和 Linux X11 通过 `core/src/effects.rs` 计算时序，`src/effects` 在父进程 GPUI 主线程按显示器管理透明窗口，绘制全屏闪光、边缘灯效、弹幕和内置动画。空闲窗口缩小并隐藏以保留事件循环。
+- macOS 由 `src/platform/macos/Overlay.swift` 处理登录项、系统通知和全部桌面特效。父进程在主线程按通道和显示器管理 NSPanel，全屏闪光、六种边缘灯效和弹幕用 Core Animation，透明视频用 AVPlayerLayer。开启「减少动态效果」时改为静态边框或文字。各平台均同类替换、异类叠加，屏幕布局改变或停止时清空效果。
 - macOS 的 src/platform/macos/AnimationLibrary.swift 解析内置和自定义动画 ID。设置子进程在主线程选取 MOV，后台校验并复制到应用支持目录。自定义位置编辑器在后台抽取最多 48 帧缩略图，由 GPUI 在设置窗口内循环绘制，拖动与滑块共用同一组百分比坐标。配置只记录本地素材 ID 和播放参数；「单独预览」与正式触发均由父进程在透明面板中使用 AVPlayerLayer 静音播放，停止、替换或播放结束时释放。
 - src/prefs.rs 管理运行时配置、原子写入的 JSON 和内存日志。登录项状态由系统维护。
 

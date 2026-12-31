@@ -4,11 +4,13 @@ use snotice_core::Shortcut;
 mod media;
 pub use media::*;
 
+mod appearance;
 mod hotkeys;
-mod overlay;
+mod resident;
 mod tray;
+pub use appearance::*;
 pub use hotkeys::set_hotkey;
-pub use overlay::*;
+pub use resident::{post_command, run_resident};
 pub use tray::*;
 pub fn shortcut_tag(shortcut: Shortcut) -> Option<i32> {
     let [ctrl, alt, shift, meta] = shortcut.modifiers;

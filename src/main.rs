@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#[cfg(not(target_os = "macos"))]
 mod effects;
 mod hooks;
 mod hotkeys;
@@ -9,10 +10,22 @@ mod triggers;
 use gpui::{prelude::*, *};
 use std::sync::OnceLock;
 mod platform;
-static EVENTS: OnceLock<async_channel::Sender<i32>> = OnceLock::new();
+#[derive(Debug)]
+enum EventLoop {
+    Gpui(async_channel::Sender<i32>),
+    #[cfg(target_os = "macos")]
+    AppKit,
+}
+static EVENTS: OnceLock<EventLoop> = OnceLock::new();
+
 fn command(tag: i32) {
-    if let Some(tx) = EVENTS.get() {
-        let _ = tx.try_send(tag);
+    match EVENTS.get() {
+        Some(EventLoop::Gpui(tx)) => {
+            let _ = tx.try_send(tag);
+        }
+        #[cfg(target_os = "macos")]
+        Some(EventLoop::AppKit) => platform::post_command(tag),
+        None => {}
     }
 }
 
@@ -47,6 +60,45 @@ fn resident_lock_survives_config_replacement() {
     std::fs::remove_file(path).unwrap();
 }
 
+fn start_resident() {
+    if let Err(error) = platform::install().and_then(|()| server::start()) {
+        eprintln!("SNotice startup failed: {error}");
+        std::process::exit(1);
+    }
+    platform::refresh_tray();
+}
+
+// Both event loops serialize these commands on their main thread.
+fn resident_command(panel: &mut panel::Panel, tag: i32) -> bool {
+    match tag {
+        1 | 6 | 17 => {
+            if let Err(e) = panel.send(tag) {
+                eprintln!("UI: {e}")
+            }
+        }
+        4 => return true,
+        12 => panel.refresh_status(),
+        14 | 15 => {
+            let key = if tag == 14 {
+                "showNotifications"
+            } else {
+                "showSound"
+            };
+            if let Err(e) = prefs::set(key, serde_json::json!(platform::tray_state(tag) == 0)) {
+                eprintln!("tray: {e}")
+            } else {
+                platform::refresh_tray();
+                panel.refresh_settings()
+            }
+        }
+        18 => platform::refresh_tray(),
+        19 => return !panel.request_quit(),
+        256.. => hotkeys::fire(tag),
+        _ => {}
+    }
+    false
+}
+
 fn main() {
     // Package verification must not start GPUI, register a tray or bind a port.
     if std::env::args_os()
@@ -65,43 +117,46 @@ fn main() {
                 std::process::exit(1);
             })
     });
+    #[cfg(target_os = "macos")]
+    if !child {
+        EVENTS.set(EventLoop::AppKit).unwrap();
+        platform::run_resident();
+        return;
+    }
     Application::new()
         .with_assets(workspace::Assets)
         .run(move |cx| {
             let (tx, rx) = async_channel::unbounded();
-            EVENTS.set(tx).unwrap();
+            EVENTS.set(EventLoop::Gpui(tx)).unwrap();
 
-            let startup = if child {
-                panel::connect()
-            } else {
-                effects::init(cx);
-                platform::install().and_then(|()| server::start())
-            };
-            if let Err(error) = startup {
-                eprintln!("SNotice startup failed: {error}");
-                std::process::exit(1);
-            }
-            if !child {
-                platform::refresh_tray();
-            }
             if child {
+                if let Err(error) = panel::connect() {
+                    eprintln!("SNotice startup failed: {error}");
+                    std::process::exit(1);
+                }
                 gpui_component::init(cx);
                 workspace::appearance();
                 cx.on_window_closed(|cx| cx.quit()).detach();
             }
+            #[cfg(not(target_os = "macos"))]
+            if !child {
+                effects::init(cx);
+                start_resident();
+            }
             cx.spawn(async move |cx| {
+                #[cfg(not(target_os = "macos"))]
                 let mut panel_process = panel::Panel::new();
                 let mut settings: Option<WindowHandle<gpui_component::Root>> = None;
                 while let Ok(tag) = rx.recv().await {
                     if cx
                         .update(|cx| match tag {
-                            18 if !child => platform::refresh_tray(),
-                            19 if !child => {
-                                if !panel_process.request_quit() {
+                            #[cfg(not(target_os = "macos"))]
+                            _ if !child => {
+                                if resident_command(&mut panel_process, tag) {
                                     cx.quit();
                                 }
                             }
-                            19 if child => {
+                            19 => {
                                 if let Some(handle) = settings {
                                     cx.activate(true);
                                     let _ = handle.update(cx, |root, w, cx| {
@@ -113,23 +168,7 @@ fn main() {
                                     let _ = panel::ask(serde_json::json!(["quit"]));
                                 }
                             }
-                            14 | 15 if !child => {
-                                let key = if tag == 14 {
-                                    "showNotifications"
-                                } else {
-                                    "showSound"
-                                };
-                                if let Err(e) = prefs::set(
-                                    key,
-                                    serde_json::json!(platform::tray_state(tag) == 0),
-                                ) {
-                                    eprintln!("tray: {e}")
-                                } else {
-                                    platform::refresh_tray();
-                                    panel_process.refresh_settings()
-                                }
-                            }
-                            7 | 16 if child => {
+                            7 | 16 => {
                                 if tag == 16
                                     && let Ok(c) = panel::ask(serde_json::json!(["config"]))
                                 {
@@ -139,11 +178,6 @@ fn main() {
                                     let _ = handle.update(cx, |root, w, cx| {
                                         Settings::view(root).update(cx, |s, cx| s.refresh(w, cx));
                                     });
-                                }
-                            }
-                            1 | 6 | 17 if !child => {
-                                if let Err(e) = panel_process.send(tag) {
-                                    eprintln!("UI: {e}")
                                 }
                             }
                             1 | 6 | 17 => {
@@ -188,8 +222,7 @@ fn main() {
                                     .unwrap(),
                                 );
                             }
-                            12 if !child => panel_process.refresh_status(),
-                            20 if child => {
+                            20 => {
                                 if let Some(handle) = settings {
                                     let _ = handle.update(cx, |root, _, cx| {
                                         Settings::view(root).update(cx, |s, cx| {
@@ -200,7 +233,6 @@ fn main() {
                                 }
                             }
                             4 => cx.quit(),
-                            256.. if !child => hotkeys::fire(tag),
                             _ => {}
                         })
                         .is_err()

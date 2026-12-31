@@ -110,6 +110,16 @@ async fn finish_preview(deliveries: Vec<Delivery>, failed: impl FnOnce()) {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_visual_batch_uses_native_delivery() {
+    let batch = ["flash_edge", "flash_full", "barrage", "animation"]
+        .map(|category| json!({"category":category, "animation":"builtin:speed"}));
+    let deliveries = prepare(crate::platform::Desktop::MacOS, batch.into()).unwrap();
+    assert!(deliveries.iter().all(|d| matches!(d, Delivery::Native(_))));
+}
+
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn preview_reports_unavailable_overlay() {
     let mut reported = false;

@@ -4,6 +4,7 @@ pub use snotice_core::notification::*;
 
 pub enum Delivery {
     Native(Value),
+    #[cfg(not(target_os = "macos"))]
     Overlay(Value),
     Audio {
         tone: crate::media::ResolvedTone,
@@ -28,7 +29,10 @@ impl Delivery {
                 }
                 Ok(Self::Native(payload))
             }
+            #[cfg(not(target_os = "macos"))]
             Route::Overlay => Ok(Self::Overlay(payload)),
+            #[cfg(target_os = "macos")]
+            Route::Overlay => Err((501, "macOS 不支持 GPUI 浮窗投递".into())),
             Route::Audio => {
                 let id = payload["soundName"]
                     .as_str()
@@ -45,6 +49,7 @@ impl Delivery {
     pub async fn send(self) -> i32 {
         match self {
             Self::Native(payload) => crate::platform::send(payload).await,
+            #[cfg(not(target_os = "macos"))]
             Self::Overlay(payload) => crate::effects::send(payload).await,
             Self::Audio {
                 tone,

@@ -56,6 +56,7 @@ impl Desktop {
         }
         match id {
             0 => Ok(Route::Native),
+            1..=3 if self == Self::MacOS => Ok(Route::Native),
             1..=3 => Ok(Route::Overlay),
             4 => Ok(Route::Audio),
             5 => {
@@ -140,6 +141,18 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn screen_effects_use_native_panels_only_on_macos() {
+        for category in ["flash_edge", "flash_full", "barrage"] {
+            let payload = json!({"category": category});
+            assert_eq!(Desktop::MacOS.route(&payload), Ok(Route::Native));
+            for desktop in [Desktop::Windows, Desktop::X11] {
+                assert_eq!(desktop.route(&payload), Ok(Route::Overlay));
+            }
+            assert!(Desktop::Wayland.route(&payload).is_err());
+        }
+    }
+
     #[test]
     fn imported_rules_respect_channel_switches() {
         let rule = json!({"type":0,"fx":[0,5],"cfg":{"animation":"custom:demo.mov"}});

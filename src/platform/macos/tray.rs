@@ -3,9 +3,7 @@ use objc2::{
     runtime::ProtocolObject, sel,
 };
 use objc2_app_kit::*;
-use objc2_foundation::{
-    NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSSize, NSString, ns_string,
-};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSSize, NSString, ns_string};
 use std::cell::OnceCell;
 
 define_class!(
@@ -31,10 +29,6 @@ define_class!(
         fn select(&self, item: &NSMenuItem) {
             crate::command(item.tag() as i32);
         }
-        #[unsafe(method(resetSurfaces:))]
-        fn reset(&self, _note: &NSNotification) {
-            crate::effects::reset();
-        }
     }
 );
 
@@ -49,26 +43,7 @@ thread_local! {
 
 pub fn install() -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("菜单栏必须在主线程创建")?;
-    NSApplication::sharedApplication(mtm)
-        .setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let target: Retained<Target> = unsafe { msg_send![Target::alloc(mtm), init] };
-    let workspace = NSWorkspace::sharedWorkspace();
-    unsafe {
-        NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
-            &target,
-            sel!(resetSurfaces:),
-            Some(NSApplicationDidChangeScreenParametersNotification),
-            None,
-        );
-        workspace
-            .notificationCenter()
-            .addObserver_selector_name_object(
-                &target,
-                sel!(resetSurfaces:),
-                Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
-                None,
-            );
-    }
     let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
     if let Some(button) = status.button(mtm)
         && let Some(icon) = NSImage::imageNamed(ns_string!("menubar"))
