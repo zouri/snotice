@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -21,13 +22,22 @@ def check(condition, detail):
 
 @contextmanager
 def running(args, env, **options):
-    with subprocess.Popen(args, env=env, **options) as proc:
+    # Windows GUI binaries need explicitly redirected handles for diagnostics.
+    with subprocess.Popen(args, env=env, stderr=subprocess.PIPE, **options) as proc:
+        def forward():
+            for line in proc.stderr:
+                sys.stderr.buffer.write(line)
+                sys.stderr.buffer.flush()
+
+        reader = threading.Thread(target=forward, daemon=True)
+        reader.start()
         try:
             yield proc
         finally:
             if proc.poll() is None:
                 proc.kill()
             proc.wait(timeout=5)
+            reader.join(timeout=2)
 
 
 def request(port, path, body=None, expected=200):
@@ -138,7 +148,7 @@ def run(args, root):
     path = root / "config.json"
     original = json.dumps(config).encode()
     path.write_bytes(original)
-    env = dict(os.environ, SNOTICE_CONFIG=str(path), SNOTICE_BIND=config["bind"],
+    env = dict(os.environ, RUST_BACKTRACE="1", SNOTICE_CONFIG=str(path), SNOTICE_BIND=config["bind"],
                SNOTICE_ALLOW=config["allow"])
     with running([args.binary], env) as proc:
         status = ready(proc, port)
