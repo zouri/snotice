@@ -1,4 +1,3 @@
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use snotice_core::Shortcut;
 use std::{
     collections::HashMap,
@@ -20,6 +19,7 @@ struct X11 {
     conn: RustConnection,
     screen: usize,
     keys: Mutex<HashMap<(u8, u16), i32>>,
+    overlays: Mutex<HashMap<gpui::WindowId, u32>>,
 }
 static DISPLAY: OnceLock<Arc<X11>> = OnceLock::new();
 
@@ -33,6 +33,7 @@ pub(super) fn init() -> Result<()> {
         conn,
         screen,
         keys: Mutex::default(),
+        overlays: Mutex::default(),
     });
     DISPLAY.set(display.clone()).map_err(|_| "X11 已初始化")?;
     std::thread::Builder::new()
@@ -160,16 +161,49 @@ pub fn screen_aspect(cursor: bool) -> f32 {
         .unwrap_or(&roots[*index]);
     f32::from(root.width_in_pixels) / f32::from(root.height_in_pixels.max(1))
 }
-fn xid(w: &gpui::Window) -> Result<u32> {
-    match HasWindowHandle::window_handle(w)
-        .map_err(|e| e.to_string())?
-        .as_raw()
-    {
-        RawWindowHandle::Xcb(h) => Ok(h.window.get()),
-        _ => Err("需要 X11 窗口".into()),
+fn xid(w: &mut gpui::Window) -> Result<u32> {
+    let display = DISPLAY.get().ok_or("X11 未初始化")?;
+    let key = w.window_handle().window_id();
+    let mut overlays = display.overlays.lock().unwrap();
+    if let Some(&win) = overlays.get(&key) {
+        return Ok(win);
     }
+    // GPUI 0.2.2's X11Window::window_handle panics. Identify this popup once
+    // through its synchronously updated WM_NAME and verify the owner PID.
+    let c = &display.conn;
+    let marker = format!("SNotice-{}", uuid::Uuid::new_v4());
+    w.set_window_title(&marker);
+    let pid = c.intern_atom(false, b"_NET_WM_PID")?.reply()?.atom;
+    for screen in &c.setup().roots {
+        for win in c
+            .query_tree(screen.root)?
+            .reply()?
+            .children
+            .into_iter()
+            .rev()
+        {
+            let Ok(name) = c
+                .get_property(false, win, AtomEnum::WM_NAME, AtomEnum::STRING, 0, 16)?
+                .reply()
+            else {
+                continue;
+            };
+            if name.value == marker.as_bytes()
+                && c.get_property(false, win, pid, AtomEnum::CARDINAL, 0, 1)?
+                    .reply()?
+                    .value32()
+                    .and_then(|mut v| v.next())
+                    == Some(std::process::id())
+            {
+                overlays.insert(key, win);
+                w.set_window_title("SNotice");
+                return Ok(win);
+            }
+        }
+    }
+    Err("无法定位 X11 浮窗".into())
 }
-fn map(w: &gpui::Window, id: u32) -> Result<()> {
+fn map(w: &mut gpui::Window, id: u32) -> Result<()> {
     let c = &DISPLAY.get().ok_or("X11 未初始化")?.conn;
     let win = xid(w)?;
     c.unmap_window(win)?.check()?;
@@ -203,7 +237,7 @@ fn map(w: &gpui::Window, id: u32) -> Result<()> {
     c.map_window(win)?.check()?;
     Ok(())
 }
-pub fn show_overlay(w: &gpui::Window, id: u32) -> std::result::Result<(), String> {
+pub fn show_overlay(w: &mut gpui::Window, id: u32) -> std::result::Result<(), String> {
     map(w, id).map_err(|e| e.to_string())
 }
 pub fn hide_overlay(w: &mut gpui::Window) {
@@ -235,6 +269,7 @@ fn isolated_x11_registration() {
         conn,
         screen,
         keys: Mutex::default(),
+        overlays: Mutex::default(),
     };
     assert!(other.register(id, true).is_err());
     assert!(set_hotkey(id, false));

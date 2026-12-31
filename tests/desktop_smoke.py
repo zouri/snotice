@@ -84,6 +84,40 @@ def panel(binary, env, config):
             timer.cancel()
 
 
+def x11_overlay(port, pid):
+    from Xlib import X, display
+    from Xlib.ext import shape
+
+    connection = display.Display()
+    root = connection.screen().root
+    owner = connection.intern_atom("_NET_WM_PID")
+    try:
+        windows = [w for w in root.query_tree().children
+                   if w.get_wm_name() == "SNotice"
+                   and w.get_full_property(owner, X.AnyPropertyType).value[0] == pid]
+        check(len(windows) == 1, windows)
+        window = windows[0]
+        check(not window.shape_get_rectangles(shape.SK.Input).rectangles, "Overlay captures input")
+        deadline = time.monotonic() + 10
+        frames = set()
+        while window.get_attributes().map_state == X.IsViewable:
+            check(time.monotonic() < deadline, "Overlay never hid")
+            if len(frames) < 2:
+                geo = window.get_geometry()
+                check(geo.depth == 32 and geo.width == connection.screen().width_in_pixels,
+                      "Expected a full-width ARGB overlay")
+                data = window.get_image(0, 0, geo.width, geo.height, X.ZPixmap, 0xffffffff).data
+                if any(data[3::4]):
+                    frames.add(hash(data))
+            time.sleep(0.1)
+        check(len(frames) == 2, "No moving overlay pixels")
+        request(port, "hooks/animation", {})
+        check(window.get_attributes().map_state == X.IsViewable, "Overlay did not reopen")
+        print("PASS: X11 input shape, moving pixels, hide and reuse")
+    finally:
+        connection.close()
+
+
 def hook(name, effects, **cfg):
     return dict(id=name, name=name, type=0, enabled=True, fields=[],
                 body="SNotice smoke test", fx=effects, cfg=cfg)
@@ -126,6 +160,8 @@ def run(args, root):
         if args.overlay or not overlays:
             request(port, "hooks/animation", {}, 200 if overlays else 501)
             time.sleep(0.5)
+            if args.session == "x11":
+                x11_overlay(port, proc.pid)
         duplicate = subprocess.run([args.binary], env=env, timeout=10,
                                    capture_output=True)
         check(duplicate.returncode == 1 and "无法锁定配置".encode() in duplicate.stderr,

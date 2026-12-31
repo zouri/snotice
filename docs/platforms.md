@@ -36,3 +36,15 @@ cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
 ```
 
 没有桌面依赖时可单独运行 `cargo test --locked -p snotice-core`。macOS 原生测试位于 `tests/macos/`；Linux 的 D-Bus 和 X11 测试需隔离会话，命令见 [CI](../.github/workflows/ci.yml)。测试不得启用登录项。
+
+## 桌面运行验证
+
+先执行 `cargo build --locked -p snotice`。以下测试使用临时配置和回环端口，短暂打开设置窗口，验证常驻进程、单实例锁、HTTP/MCP、缺失素材、设置窗口刷新和 IPC 断开退出。
+
+| 环境 | 命令 |
+| --- | --- |
+| macOS | `python3 tests/desktop_smoke.py target/debug/snotice macos --overlay` |
+| Windows 交互桌面 | `python tests/desktop_smoke.py target/debug/snotice.exe windows --native --overlay` |
+| Ubuntu（安装 CI 中的桌面测试依赖） | `xvfb-run -a sh tests/linux/desktop.sh` |
+
+`--native` 会发送一条系统通知，`--overlay` 会播放内置动画。Windows 无 Explorer 的会话只跑单元测试、编译和快捷键冲突测试，不代表通过桌面验收。Linux 使用隔离的 D-Bus 托盘和通知接收器，检查注册次数和投递内容；X11 还检查窗口输入区域、动画像素变化、隐藏和重用。Weston 嵌套在 Xvfb 上提供输入设备，测试应用本身不继承 DISPLAY，须报告 Wayland 且拒绝浮窗。上述结果不覆盖真实桌面外壳的通知展示、多屏缩放或实体音频设备。
