@@ -190,10 +190,10 @@ fn respond(request: Value) -> Value {
         }
         Some("tone-position") => {
             let seconds = request[1].as_f64().unwrap_or(-1.);
-            json!(platform::tone_position(seconds))
+            json!(crate::media::tone_position(seconds))
         }
         Some("preview-tone") if request[1].is_null() => {
-            platform::stop_tone();
+            crate::media::stop_tone();
             Value::Null
         }
         Some("preview-tone") => {
@@ -214,13 +214,18 @@ fn respond(request: Value) -> Value {
                     _ => return json!({"error":"请检查裁剪起止时间"}),
                 }
             };
-            let duration = platform::preview_tone(file, volume as f64 / 100., start, end);
-            if duration <= 0. {
-                return json!({"error":"无法播放此提示音"});
+            match crate::media::play(
+                file,
+                volume as f64 / 100.,
+                true,
+                (start >= 0.).then_some([start, end]),
+            ) {
+                Ok(duration) => json!(duration),
+                Err(e) => json!({"error":e}),
             }
-            json!(duration)
         }
         Some("stop") => {
+            crate::effects::reset();
             platform::stop_effects();
             Value::Null
         }
@@ -343,7 +348,7 @@ impl Panel {
             }
             drop(input);
             // The child may quit while a custom sound is playing.
-            platform::stop_tone();
+            crate::media::stop_tone();
             let _ = process.wait();
         });
         Ok(())

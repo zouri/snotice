@@ -67,9 +67,6 @@ impl Settings {
             (2, "通用设置", Page::General),
             (3, "服务设置", Page::Services),
         ] {
-            if i == 4 && !crate::platform::MEDIA_MANAGER {
-                continue;
-            }
             let active = page == self.page
                 || i == 4 && matches!(self.page, Page::Library(_))
                 || i == 0 && matches!(self.page, Page::Edit(_) | Page::Detail(_) | Page::Pick);
@@ -155,35 +152,32 @@ impl Settings {
             .child(h3("通知通道"))
             .child(
                 group()
-                    .when(crate::platform::EFFECT_IDS.contains(&1), |r| {
-                        r.child(switch("闪屏", "showFlash"))
-                            .child(switch("弹幕", "showBarrage"))
-                            .child(switch("动画特效", "showAnimation"))
-                    })
+                    .child(switch("闪屏", "showFlash"))
+                    .child(switch("弹幕", "showBarrage"))
+                    .child(switch("动画特效", "showAnimation"))
                     .child(switch("声音", "showSound")),
             )
-            .when(crate::platform::EFFECT_IDS.contains(&1), |r| {
-                r.child(h3("屏幕")).child(
-                    group().child(
-                        row()
-                            .h(px(60.))
-                            .justify_between()
-                            .child("屏幕效果显示位置")
-                            .child(
-                                u.select(
-                                    strv(&self.cfg["display"]),
-                                    opts(&[
-                                        ("primary", "主屏幕"),
-                                        ("cursor", "鼠标所在屏幕"),
-                                        ("all", "所有屏幕"),
-                                    ]),
-                                    |s, k, _, _| s.save("display", json!(k)),
-                                )
-                                .w(px(156.)),
-                            ),
-                    ),
-                )
-            })
+            .child(h3("屏幕"))
+            .child(
+                group().child(
+                    row()
+                        .h(px(60.))
+                        .justify_between()
+                        .child("屏幕效果显示位置")
+                        .child(
+                            u.select(
+                                strv(&self.cfg["display"]),
+                                opts(&[
+                                    ("primary", "主屏幕"),
+                                    ("cursor", "鼠标所在屏幕"),
+                                    ("all", "所有屏幕"),
+                                ]),
+                                |s, k, _, _| s.save("display", json!(k)),
+                            )
+                            .w(px(156.)),
+                        ),
+                ),
+            )
     }
     fn filters(&self, logs: bool) -> Div {
         let u = &self.ui;

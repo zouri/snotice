@@ -150,17 +150,22 @@ impl Settings {
             );
         }
         let mut page = col().child(row().child(h2("素材管理"))).child(
-            row().mt_4().justify_between().child(tabs).child(u.primary(
-                if sounds {
-                    "导入音频…"
-                } else {
-                    "导入透明视频…"
+            row().mt_4().justify_between().child(tabs).when(
+                sounds || crate::platform::CUSTOM_MOVIES,
+                |r| {
+                    r.child(u.primary(
+                        if sounds {
+                            "导入音频…"
+                        } else {
+                            "导入透明视频…"
+                        },
+                        move |s, _, cx| {
+                            s.import_media(tab, None, cx);
+                            Ok(())
+                        },
+                    ))
                 },
-                move |s, _, cx| {
-                    s.import_media(tab, None, cx);
-                    Ok(())
-                },
-            )),
+            ),
         );
         let group = || col().gap_3().bg(u.group()).rounded_lg().p_3();
         if sounds {
@@ -184,8 +189,9 @@ impl Settings {
             builtins = builtins.child(self.animation_row(id.into(), name));
         }
         page = page
-            .child(h3("自定义动画"))
-            .child(custom)
+            .when(crate::platform::CUSTOM_MOVIES, |p| {
+                p.child(h3("自定义动画")).child(custom)
+            })
             .child(h3("内置动画"))
             .child(builtins);
         page.child(

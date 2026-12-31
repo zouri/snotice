@@ -215,9 +215,9 @@ pub fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec
                             if file.len() > 1024 {
                                 return Err("提示音文件名过长".into());
                             }
-                            id
+                            Some(id)
                         }
-                        None if cfg["tone"].is_null() => "system:Glass.aiff",
+                        None if cfg["tone"].is_null() => None,
                         None => return Err("提示音文件名无效".into()),
                     };
                     results.push(

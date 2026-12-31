@@ -17,7 +17,7 @@ cargo build --locked -p snotice
 Start-Process .\target\debug\snotice.exe
 ```
 
-左键打开托盘图标对应的设置窗口，右键可暂停、静音或退出。Windows 使用系统托盘通知，是否展示取决于系统通知设置。支持全局快捷键、当前用户登录启动和 WAV 提示音（最多 20 MB）。自定义声音复制到 `%LOCALAPPDATA%\net.zouri.snotice\Sounds`，配置位于 `%APPDATA%\net.zouri.snotice\config.json`。不支持素材编辑、闪屏、弹幕或动画；含不支持效果的组合在实际投递前整体拒绝。以下有关特效、素材管理和打包的说明仅适用于 macOS。
+左键打开托盘图标对应的设置窗口，右键可暂停、静音或退出。Windows 使用系统托盘通知，是否展示取决于系统通知设置。支持全局快捷键、当前用户登录启动和提示音素材管理。自定义声音复制到 `%LOCALAPPDATA%\net.zouri.snotice\Sounds`，配置位于 `%APPDATA%\net.zouri.snotice\config.json`。实验性支持全屏闪光、边缘灯效、弹幕和四个内置透明动画，透明窗口需要 DirectComposition。Windows 暂不支持自定义 MOV，包含这类素材的组合会在投递前整体拒绝。
 
 ### macOS
 
@@ -78,7 +78,11 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 
 ## 素材管理
 
-在左侧「素材管理」切换「提示音」和「动画特效」。可以试听系统提示音、预览内置动画，或导入自己的音频和透明 MOV。导入的素材可重命名、在 Finder 中显示或移到废纸篓。提示音支持波形裁剪。
+macOS 与 Windows 共用提示音库。可试听系统提示音、导入自定义音频（最多 20 MB）、重命名、定位文件、移到回收站，以及在波形上选择播放区间。支持 WAV、AIFF、MP3、FLAC、Ogg Vorbis 和 M4A（AAC/ALAC），具体取决于文件编码。裁剪不会改写音频，重命名不会改变触发器引用的文件名。
+
+每个素材目录中的 `.snotice.json` 保存显示名称和裁剪区间。macOS 首次打开已有素材库时会读取旧扩展属性，无需重新导入。备份或移动素材库时请连同隐藏文件一起复制。系统自带提示音按本机文件名引用，跨系统后可能需要重新选择。
+
+两个平台均可预览内置动画。自定义透明 MOV 的导入和管理仅限 macOS。
 
 替换自定义动画会保留素材 ID，引用它的触发器会使用新视频。
 

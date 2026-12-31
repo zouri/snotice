@@ -25,25 +25,14 @@ import UserNotifications
 
 private struct Notice: Decodable {
   let title, message, category: String
-  let flashColor, barrageColor, barrageLane: String?
-  let barrageBackground: String?
-  let fontFamily, fontWeight: String?
-  let strokeColor: String?
-  let strokeWidth: Double?
-  let backgroundOpacity: Double?
-  let flashDuration, edgeRepeat, barrageDuration, barrageRepeat: Int?
-  let edgeWidth, edgeOpacity, barrageSpeed, barrageFontSize: Double?
-  let edgeSpeed, edgeTrail: Double?
-  let edgeStyle, display: String?
+  let display: String?
   let animation, animationPosition: String?
   let animationX, animationY: Double?
   let animationSize, animationSpeed, animationOpacity, animationInterval: Double?
   let animationRepeat: Int?
   let showSound: Bool
-  let soundPreview: Bool?
   let soundName: String?
-  let soundVolume, barrageOpacity: Double?
-  let fillOpacity, fillFrequency, laneFraction, travelSeconds, dismissSeconds: Double?
+  let soundVolume, dismissSeconds: Double?
 
   func playSound() {
     guard let name = soundName, name != "Default" else { NSSound.beep(); return }
@@ -112,110 +101,19 @@ private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
   }
 }
 
-// Keep the scrubber relative to the selected clip, not the source recording.
-private final class TonePlayback {
-  let sound: NSSound
-  let start, end: Double
-  var duration: Double { end - start }
-  private var timer: Timer?
-
-  init?(_ name: String, volume: Double, selection: [Double]? = nil) {
-    let source = name.contains(":") ? SoundLibrary.load(name) :
-      NSSound(named: NSSound.Name(name))?.copy() as? NSSound
-    guard let source, source.duration > 0 else { return nil }
-    sound = source
-    let clip = selection ?? (name.hasPrefix("custom:") ?
-      SoundLibrary.clip(String(name.dropFirst(7)), duration: source.duration) : nil)
-    start = clip?.first ?? 0
-    end = clip?.last ?? source.duration
-    guard start >= 0, start < end, end <= source.duration else { return nil }
-    source.volume = Float(volume)
-  }
-
-  func stop() {
-    timer?.invalidate()
-    sound.stop()
-  }
-
-  func play(from offset: Double = 0) -> Bool {
-    timer?.invalidate()
-    guard offset >= 0, offset < duration else { stop(); return false }
-    sound.currentTime = start + offset
-    if !sound.isPlaying && !sound.play() { return false }
-    if end < sound.duration { scheduleEnd() }
-    return true
-  }
-
-  private func scheduleEnd() {
-    let remaining = end - sound.currentTime
-    if remaining <= 0 { stop(); return }
-    // Recheck the playback clock to account for device startup latency.
-    let deadline = Timer(timeInterval: max(0.005, remaining), repeats: false) { [weak self] _ in
-      guard let self, self.sound.isPlaying else { return }
-      self.scheduleEnd()
-    }
-    timer = deadline
-    RunLoop.main.add(deadline, forMode: .common)
-  }
-}
-
-private var previewTone: TonePlayback?
-private var notificationTone: TonePlayback?
-
-@_cdecl("preview_custom_tone")
-func previewCustomTone(_ file: UnsafePointer<CChar>?, _ volume: Double, _ start: Double, _ end: Double) -> Double {
-  let name = file.map { String(cString: $0) }
-  return DispatchQueue.main.sync {
-    previewTone?.stop()
-    previewTone = nil
-    guard let name else { return 0 }
-    guard let tone = TonePlayback(name, volume: volume, selection: start < 0 ? nil : [start, end]),
-          tone.play() else { return -1 }
-    previewTone = tone
-    return tone.duration
-  }
-}
-
-@_cdecl("tone_position")
-func tonePosition(_ seconds: Double) -> Double {
-  DispatchQueue.main.sync {
-    guard let tone = previewTone else { return -1 }
-    if seconds >= 0 && !tone.play(from: seconds) { return -1 }
-    return tone.sound.isPlaying ? max(0, tone.sound.currentTime - tone.start) : -1
-  }
-}
-
 @_cdecl("deliver")
 public func deliver(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ context: UInt,
                     _ reply: @escaping @convention(c) (UInt, Int32) -> Void) {
   let data = Data(bytes: bytes, count: length)
   DispatchQueue.main.async {
     guard let n = try? JSONDecoder().decode(Notice.self, from: data) else { reply(context, 500); return }
-    if n.category == "sound" {
-      let preview = n.soundPreview == true
-      if preview { previewTone?.stop() } else { notificationTone?.stop() }
-      if n.showSound, let volume = n.soundVolume, volume > 0, let name = n.soundName {
-        guard let tone = TonePlayback(name, volume: volume), tone.play() else { reply(context, 500); return }
-        if preview { previewTone = tone } else { notificationTone = tone }
-      }
-      reply(context, 200)
-      return
-    }
     if n.category.isEmpty {
       let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
       Notifications.shared.send(n, payload: raw?["payload"] as? [String: Any] ?? [:]) { reply(context, $0) }
       return
     }
-    let kind: Int32
-    switch n.category {
-    case "flash_full": kind = 1
-    case "flash_edge": kind = 2
-    case "barrage": kind = 3
-    case "animation": kind = 4
-    default: reply(context, 400); return
-    }
-    let duration = Double(n.flashDuration ?? n.barrageDuration ?? 500) / 1000
-    let ok = NativeOverlay.shared.show(kind, min(duration, 300), notice: n)
+    guard n.category == "animation" else { reply(context, 400); return }
+    let ok = NativeOverlay.shared.show(n)
     reply(context, ok ? 200 : 500)
   }
 }
@@ -229,34 +127,18 @@ func reduceMotion() -> Int32 {
 func stopEffects() {
   DispatchQueue.main.async {
     NativeOverlay.shared.reset()
-    previewTone?.stop()
-    previewTone = nil
-    notificationTone?.stop()
-    notificationTone = nil
     for name in ["Glass", "Ping", "Pop"] { NSSound(named: NSSound.Name(name))?.stop() }
   }
 }
 
-struct ReducedOverlay {
-  let frame: NSRect
-  let lifetime: Double
-
-  init(kind: Int32, seconds: Double, screen: NSRect, visible: NSRect) {
-    if kind < 3 {
-      frame = screen
-      lifetime = min(5, max(1, seconds))
-    } else {
-      let width = min(480, max(1, visible.width - 32))
-      let y = kind == 3 ? visible.maxY - 100 : visible.minY + 20
-      frame = NSRect(x: visible.midX - width / 2, y: y, width: width, height: 80)
-      lifetime = min(8, max(4, seconds))
-    }
-  }
+func reducedMovieFrame(in visible: NSRect) -> NSRect {
+  let width = min(480, max(1, visible.width - 32))
+  return NSRect(x: visible.midX - width / 2, y: visible.minY + 20, width: width, height: 80)
 }
 
 private final class NativeOverlay {
   static let shared = NativeOverlay()
-  private var outputs = [Int32: [ScreenOverlay]]()
+  private var outputs = [ScreenOverlay]()
   private init() {
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
       object: nil, queue: .main) { [weak self] _ in self?.reset() }
@@ -268,16 +150,13 @@ private final class NativeOverlay {
   }
 
   func reset() {
-    outputs.values.joined().forEach { $0.clear() }
+    outputs.forEach { $0.clear() }
     outputs.removeAll()
   }
 
-  @discardableResult
-  func show(_ kind: Int32, _ seconds: Double, notice: Notice) -> Bool {
-    let video = kind == 4 ? notice.animation.flatMap(AnimationLibrary.resolve) : nil
-    if kind == 4 && video == nil { return false }
-    // Replace only this channel; other effects from the same trigger stay visible.
-    outputs.removeValue(forKey: kind)?.forEach { $0.clear() }
+  func show(_ notice: Notice) -> Bool {
+    guard let video = notice.animation.flatMap(AnimationLibrary.resolve) else { return false }
+    reset()
     let screens = NSScreen.screens
     guard let first = screens.first else { return false }
     let targets: [NSScreen]
@@ -288,8 +167,8 @@ private final class NativeOverlay {
     }
     for screen in targets {
       let output = ScreenOverlay()
-      outputs[kind, default: []].append(output)
-      output.show(kind, seconds, screen, notice, video)
+      outputs.append(output)
+      output.show(screen, notice, video)
     }
     return true
   }
@@ -339,31 +218,11 @@ private final class ScreenOverlay {
     panel = nil
   }
 
-  func show(_ kind: Int32, _ seconds: Double, _ screen: NSScreen, _ notice: Notice, _ video: URL?) {
-    var frame = screen.frame
-    var lifetime = seconds
+  func show(_ screen: NSScreen, _ notice: Notice, _ video: URL) {
     let reduced = reduceMotion() != 0
-    let fontSize = max(1, min(180, notice.barrageFontSize ?? 30))
-    let rows = notice.barrageRepeat ?? 1
-    let rowHeight = min(frame.height / CGFloat(rows), max(72, ceil(fontSize * 1.5) + 24))
-    if reduced {
-      let layout = ReducedOverlay(kind: kind, seconds: seconds, screen: frame, visible: screen.visibleFrame)
-      frame = layout.frame
-      lifetime = layout.lifetime
-    } else if video != nil {
-      // The final bounds depend on the movie's presentation size, available asynchronously.
-      frame = NSRect(origin: screen.visibleFrame.origin, size: NSSize(width: 1, height: 1))
-    } else if kind == 3 {
-      let height = rowHeight * CGFloat(rows)
-      let offset: CGFloat
-      switch notice.barrageLane {
-      case "middle": offset = (frame.height - height) / 2
-      case "bottom": offset = max(0, frame.height - height - 40)
-      default: offset = min(frame.height - height, round(frame.height * (notice.laneFraction ?? 0.19)))
-      }
-      frame.origin.y = frame.maxY - offset - height
-      frame.size.height = height
-    }
+    var lifetime = 4.0
+    let frame = reduced ? reducedMovieFrame(in: screen.visibleFrame)
+      : NSRect(origin: screen.visibleFrame.origin, size: NSSize(width: 1, height: 1))
     let window = NSPanel(
       contentRect: frame,
       styleMask: [.borderless, .nonactivatingPanel],
@@ -389,30 +248,22 @@ private final class ScreenOverlay {
     panel = window
     if reduced {
       // Keep the channel and its content without starting a player or a CA animation.
-      if kind < 3 {
-        let border = CALayer()
-        border.frame = container.bounds.insetBy(dx: kind == 1 ? 0 : 5, dy: kind == 1 ? 0 : 5)
-        border.borderColor = parseColor(notice.flashColor ?? "#19DFC0").cgColor
-        border.borderWidth = 4
-        border.opacity = 0.85
-        container.layer?.addSublayer(border)
-      } else {
-        container.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.94).cgColor
-        container.layer?.cornerRadius = 12
-        let text = notice.message.isEmpty ? notice.title : notice.message
-        let label = NSTextField(wrappingLabelWithString: text.isEmpty ? "SNotice" : text)
-        label.font = .systemFont(ofSize: 17, weight: .medium)
-        label.textColor = .white
-        label.alignment = .center
-        label.maximumNumberOfLines = 3
-        label.lineBreakMode = .byTruncatingTail
-        let width = max(1, frame.width - 32)
-        let bounds = NSRect(x: 0, y: 0, width: width, height: 68)
-        let height = min(68, ceil(label.cell?.cellSize(forBounds: bounds).height ?? 68))
-        label.frame = NSRect(x: 16, y: (frame.height - height) / 2, width: width, height: height)
-        container.addSubview(label)
-      }
-    } else if let video {
+      container.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.94).cgColor
+      container.layer?.cornerRadius = 12
+      let text = notice.message.isEmpty ? notice.title : notice.message
+      let label = NSTextField(wrappingLabelWithString: text.isEmpty ? "SNotice" : text)
+      label.font = .systemFont(ofSize: 17, weight: .medium)
+      label.textColor = .white
+      label.alignment = .center
+      label.maximumNumberOfLines = 3
+      label.lineBreakMode = .byTruncatingTail
+      let width = max(1, frame.width - 32)
+      let bounds = NSRect(x: 0, y: 0, width: width, height: 68)
+      let height = min(68, ceil(label.cell?.cellSize(forBounds: bounds).height ?? 68))
+      label.frame = NSRect(x: 16, y: (frame.height - height) / 2, width: width, height: height)
+      container.addSubview(label)
+      window.orderFrontRegardless()
+    } else {
       let rate = Float(min(200, max(50, notice.animationSpeed ?? 100)) / 100)
       playsRemaining = min(10, max(1, notice.animationRepeat ?? 1))
       let interval = min(10, max(0, notice.animationInterval ?? 0))
@@ -420,56 +271,7 @@ private final class ScreenOverlay {
       lifetime = Double(playsRemaining) * (AnimationLibrary.maxDuration / Double(rate) + 5)
         + Double(playsRemaining - 1) * interval
       playAnimation(video, in: container, area: screen.visibleFrame, notice: notice, rate: rate, interval: interval)
-    } else if kind == 1 {
-      let fill = CALayer()
-      fill.frame = container.bounds
-      fill.backgroundColor = parseColor(notice.flashColor ?? "red").cgColor
-      fill.opacity = 0
-      container.layer?.addSublayer(fill)
-      let pulse = CAKeyframeAnimation(keyPath: "opacity")
-      pulse.values = [0.0, notice.fillOpacity ?? 0.8, 0.0, 0.0]
-      pulse.keyTimes = [0, 0.3, 0.85, 1]
-      pulse.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 3)
-      if let hz = notice.fillFrequency {
-        pulse.duration = 1 / min(2.5, max(0.5, hz))
-      } else {
-        // Direct notifications without a frequency still fit whole flashes.
-        pulse.duration = seconds / max(1, (seconds * 1.5).rounded())
-      }
-      pulse.repeatDuration = seconds
-      fill.add(pulse, forKey: "fullFlash")
-    } else if kind == 2 {
-      let geometry = buildEdgeGeometry(frame: container.bounds, lineWidth: max(2,min(48, notice.edgeWidth ?? 6)))
-      let count = min(100, notice.edgeRepeat ?? 2)
-      let duration = max(0.5, seconds)
-      lifetime = min(300, duration * Double(count))
-      // 100% is a two-second cycle.
-      let cycle = notice.edgeSpeed.map { 200 / min(400, max(25, $0)) } ?? duration
-      let cycles = Int(ceil(lifetime / cycle))
-      // End even a partial cycle on Core Animation's clock, independent of main-queue cleanup.
-      let edge = CALayer()
-      edge.frame = container.bounds
-      edge.opacity = 0
-      let visible = CABasicAnimation(keyPath: "opacity")
-      visible.fromValue = 1
-      visible.toValue = 1
-      visible.duration = lifetime
-      edge.add(visible, forKey: "edgeLifetime")
-      container.layer?.addSublayer(edge)
-      applyEdgeStyle(style: EdgeLightingStyle(rawValue: notice.edgeStyle ?? "") ?? .sweep, rootLayer: edge,
-        geometry: geometry, color: parseColor(notice.flashColor ?? "#19DFC0"),
-        opacity: notice.edgeOpacity ?? 1, trailFraction: min(50, max(5, notice.edgeTrail ?? 20)) / 100,
-        cycleSeconds: cycle, repeatCount: cycles)
-    } else {
-      // Direct notifications without separate background settings use whole-window opacity.
-      if notice.backgroundOpacity == nil { window.alphaValue = notice.barrageOpacity ?? 1 }
-      for row in 0..<rows {
-        let rowLifetime = appendBarrage(in: container, seconds: seconds, notice: notice,
-          fontSize: fontSize, offset: CGFloat(row) * rowHeight)
-        lifetime = max(lifetime, rowLifetime)
-      }
     }
-    if reduced || video == nil { window.orderFrontRegardless() }
     DispatchQueue.main.asyncAfter(deadline: .now() + lifetime) { [weak self, weak window] in
       guard let self, let window, self.panel === window else { return }
       self.clear()
@@ -532,630 +334,5 @@ private final class ScreenOverlay {
       DispatchQueue.main.async { self?.clear() }
     }
     playback.rate = rate
-  }
-
-  private func barrageFont(_ notice: Notice, size: CGFloat) -> NSFont {
-    // NSFontManager uses a separate integer weight scale for family matching.
-    let weight: (system: NSFont.Weight, family: Int)
-    switch notice.fontWeight {
-    case "ultraLight": weight = (.ultraLight, 2)
-    case "light": weight = (.light, 3)
-    case "regular": weight = (.regular, 5)
-    case "medium": weight = (.medium, 6)
-    case "semibold": weight = (.semibold, 8)
-    case "black": weight = (.black, 11)
-    default: weight = (.bold, 9)
-    }
-    if let family = notice.fontFamily, !family.isEmpty,
-       let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: weight.family, size: size) {
-      return font
-    }
-    return NSFont.systemFont(ofSize: size, weight: weight.system)
-  }
-
-  // Deterministic motion, one independently animated layer per row.
-  private func appendBarrage(in container: NSView, seconds: Double, notice: Notice,
-    fontSize: Double, offset: CGFloat) -> Double {
-    let text = notice.message.split(whereSeparator: { $0.isNewline }).joined(separator: " ")
-    let font = barrageFont(notice, size: fontSize)
-    let content = NSMutableAttributedString(string: text, attributes: [
-      .font: font,
-      .foregroundColor: parseColor(notice.barrageColor ?? "#FFDD75"),
-    ])
-    let size = content.size()
-    let outline = min(4, max(0, notice.strokeWidth ?? 0))
-    let range = NSRange(location: 0, length: content.length)
-    content.addAttribute(.baselineOffset, value: -outline, range: range)
-    let width = min(4096, max(40, ceil(size.width) + 4 + 2 * outline))
-    let height = ceil(size.height)
-
-    // Offscreen AppKit subviews can skip drawing. Animate the rendered text and
-    // its background together in a layer group instead.
-    let bubble = CALayer()
-    if notice.backgroundOpacity != nil { bubble.opacity = Float(notice.barrageOpacity ?? 1) }
-    bubble.frame = CGRect(x: 20, y: 8, width: width, height: height)
-    func addText(_ string: NSAttributedString) {
-      let layer = CATextLayer()
-      layer.contentsScale = container.window?.backingScaleFactor ?? 2
-      layer.frame = bubble.bounds.insetBy(dx: 0, dy: -outline)
-      layer.alignmentMode = .center
-      layer.truncationMode = .end
-      layer.string = string
-      bubble.addSublayer(layer)
-    }
-    if outline > 0 {
-      // Core Text strokes straddle the glyph and use a percentage of the font size.
-      // Paint the fill last so only the outer half of the stroke remains visible.
-      let border = NSMutableAttributedString(attributedString: content)
-      border.addAttributes([
-        .strokeColor: parseColor(notice.strokeColor ?? "#000000"),
-        .strokeWidth: 200 * outline / fontSize,
-      ], range: range)
-      addText(border)
-    }
-    addText(content)
-    let group = CALayer()
-    group.frame = CGRect(x: container.bounds.width, y: container.bounds.height - height - 16 - offset,
-                         width: width + 40, height: height + 16)
-    let alpha = notice.backgroundOpacity ?? 0.93
-    if alpha > 0 {
-      let background = parseColor(notice.barrageBackground ?? "#10212e")
-      group.backgroundColor = background.withAlphaComponent(alpha).cgColor
-      group.borderColor = NSColor.white.withAlphaComponent(0.2 * alpha).cgColor
-      group.borderWidth = 1
-    }
-    group.cornerRadius = 12
-    group.addSublayer(bubble)
-    container.layer?.addSublayer(group)
-
-    let distance = container.bounds.width + group.bounds.width
-    let move = CABasicAnimation(keyPath: "transform.translation.x")
-    move.fromValue = 0
-    move.toValue = -distance
-    move.timingFunction = CAMediaTimingFunction(name: .linear)
-    if let travel = notice.travelSeconds {
-      move.duration = travel
-      move.repeatCount = .infinity
-      // Center short notifications on the visible part of the pass.
-      move.timeOffset = max(0, (travel - seconds) / 2)
-      // Bound the offset loop independently of window cleanup. The model position is offscreen.
-      let scroll = CAAnimationGroup()
-      scroll.animations = [move]
-      scroll.duration = seconds
-      group.add(scroll, forKey: "barrage")
-      return seconds
-    }
-    move.duration = min(300, max(seconds, distance / (notice.barrageSpeed ?? .infinity)))
-    group.add(move, forKey: "barrage")
-    return move.duration
-  }
-
-  private func parseColor(_ value: String) -> NSColor {
-    let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-
-    if normalized.hasPrefix("#") {
-      let hex = String(normalized.dropFirst())
-      if hex.count == 6, let intValue = Int(hex, radix: 16) {
-        let r = CGFloat((intValue >> 16) & 0xFF) / 255.0
-        let g = CGFloat((intValue >> 8) & 0xFF) / 255.0
-        let b = CGFloat(intValue & 0xFF) / 255.0
-        return NSColor(red: r, green: g, blue: b, alpha: 1.0)
-      }
-    }
-
-    switch normalized {
-    case "white":
-      return .white
-    case "black":
-      return .black
-    case "blue":
-      return .blue
-    case "green":
-      return .green
-    case "yellow":
-      return .yellow
-    case "gray", "grey":
-      return .gray
-    case "orange":
-      return .orange
-    case "purple":
-      return .purple
-    case "pink":
-      return .systemPink
-    case "cyan":
-      return .cyan
-    default:
-      return .red
-    }
-  }
-
-  private enum EdgeLightingStyle: String {
-    case sweep, pulse, dual, dash, corner, rainbow
-  }
-
-  private struct EdgeGeometry {
-    let frame: CGRect
-    let path: CGPath
-    let roundedRect: CGRect
-    let cornerRadius: CGFloat
-    let lineWidth: CGFloat
-  }
-  private func buildEdgeGeometry(
-    frame: CGRect,
-    lineWidth: CGFloat
-  ) -> EdgeGeometry {
-    let inset = max(4.0, lineWidth / 2.0 + 2.0)
-    let roundedRect = frame.insetBy(dx: inset, dy: inset)
-    let cornerRadius = max(16.0, lineWidth * 2.4)
-    let path = CGPath(
-      roundedRect: roundedRect,
-      cornerWidth: cornerRadius,
-      cornerHeight: cornerRadius,
-      transform: nil
-    )
-    return EdgeGeometry(
-      frame: frame,
-      path: path,
-      roundedRect: roundedRect,
-      cornerRadius: cornerRadius,
-      lineWidth: lineWidth
-    )
-  }
-
-  private func applyEdgeStyle(
-    style: EdgeLightingStyle,
-    rootLayer: CALayer,
-    geometry: EdgeGeometry,
-    color: NSColor,
-    opacity: CGFloat,
-    trailFraction: CGFloat,
-    cycleSeconds: CFTimeInterval,
-    repeatCount: Int
-  ) {
-    switch style {
-    case .sweep:
-      rootLayer.addSublayer(
-        buildSweepLayer(
-          geometry: geometry,
-          trailFraction: trailFraction,
-          color: color,
-          opacity: opacity,
-          cycleSeconds: cycleSeconds,
-          repeatCount: repeatCount,
-          reverse: false
-        )
-      )
-    case .pulse:
-      rootLayer.addSublayer(
-        buildPulseLayer(
-          geometry: geometry,
-          color: color,
-          opacity: opacity,
-          cycleSeconds: cycleSeconds,
-          repeatCount: repeatCount
-        )
-      )
-    case .dual:
-      let primary = buildSweepLayer(
-        geometry: geometry,
-        trailFraction: trailFraction,
-        color: color,
-        opacity: opacity,
-        cycleSeconds: cycleSeconds,
-        repeatCount: repeatCount,
-        reverse: false
-      )
-      let secondaryColor = color.blended(withFraction: 0.35, of: .white) ?? color
-      let secondary = buildSweepLayer(
-        geometry: geometry,
-        trailFraction: trailFraction,
-        color: secondaryColor,
-        opacity: max(0.2, opacity * 0.86),
-        cycleSeconds: cycleSeconds,
-        repeatCount: repeatCount,
-        reverse: true
-      )
-      rootLayer.addSublayer(primary)
-      rootLayer.addSublayer(secondary)
-    case .dash:
-      rootLayer.addSublayer(
-        buildDashLayer(
-          geometry: geometry,
-          color: color,
-          opacity: opacity,
-          cycleSeconds: cycleSeconds,
-          repeatCount: repeatCount
-        )
-      )
-    case .corner:
-      rootLayer.addSublayer(
-        buildCornerLayer(
-          geometry: geometry,
-          color: color,
-          opacity: opacity,
-          cycleSeconds: cycleSeconds,
-          repeatCount: repeatCount
-        )
-      )
-    case .rainbow:
-      rootLayer.addSublayer(
-        buildRainbowLayerGroup(
-          geometry: geometry,
-          baseColor: color,
-          opacity: opacity,
-          cycleSeconds: cycleSeconds,
-          repeatCount: repeatCount
-        )
-      )
-    }
-  }
-
-  private func buildSweepLayer(
-    geometry: EdgeGeometry,
-    trailFraction: CGFloat,
-    color: NSColor,
-    opacity: CGFloat,
-    cycleSeconds: CFTimeInterval,
-    repeatCount: Int,
-    reverse: Bool
-  ) -> CALayer {
-    let trail = CALayer()
-    trail.frame = geometry.frame
-    trail.opacity = Float(opacity)
-    trail.shadowColor = color.cgColor
-    trail.shadowOffset = .zero
-    trail.shadowRadius = max(6.0, geometry.lineWidth * 1.7)
-    trail.shadowOpacity = Float(min(1.0, opacity + 0.12))
-
-    // Two laps let the trail cross the path origin without clipping.
-    let track = CGMutablePath()
-    track.addPath(geometry.path)
-    track.addPath(geometry.path)
-    let lap: CGFloat = 0.5
-    let travel = reverse ? -lap : lap
-    let head = reverse ? 1.5 * lap : trailFraction * lap
-    let steps = 32
-    let highlight = color.blended(withFraction: 0.35, of: .white) ?? color
-
-    // Nested strokes share a head. Source-over alpha 1/n adds equal brightness
-    // steps toward the head without seams between adjacent segments.
-    for n in (1...steps).reversed() {
-      let stroke = CAShapeLayer()
-      stroke.frame = trail.bounds
-      stroke.path = track
-      stroke.fillColor = nil
-      stroke.lineWidth = geometry.lineWidth
-      stroke.lineCap = .round
-      let tint = n == 1 ? highlight : color
-      stroke.strokeColor = tint.withAlphaComponent(1 / CGFloat(n)).cgColor
-      let tail = head - travel * trailFraction * CGFloat(n) / CGFloat(steps)
-      stroke.strokeStart = min(head, tail)
-      stroke.strokeEnd = max(head, tail)
-
-      let start = CABasicAnimation(keyPath: "strokeStart")
-      start.fromValue = stroke.strokeStart
-      start.toValue = stroke.strokeStart + travel
-      let end = CABasicAnimation(keyPath: "strokeEnd")
-      end.fromValue = stroke.strokeEnd
-      end.toValue = stroke.strokeEnd + travel
-      let sweep = CAAnimationGroup()
-      sweep.animations = [start, end]
-      sweep.duration = cycleSeconds
-      sweep.repeatCount = Float(max(1, repeatCount))
-      sweep.timingFunction = CAMediaTimingFunction(name: .linear)
-      sweep.fillMode = .forwards
-      sweep.isRemovedOnCompletion = false
-      stroke.add(sweep, forKey: "edgeSweep")
-      trail.addSublayer(stroke)
-    }
-    return trail
-  }
-
-  private func buildPulseLayer(
-    geometry: EdgeGeometry,
-    color: NSColor,
-    opacity: CGFloat,
-    cycleSeconds: CFTimeInterval,
-    repeatCount: Int
-  ) -> CAShapeLayer {
-    let layer = CAShapeLayer()
-    layer.frame = geometry.frame
-    layer.path = geometry.path
-    layer.fillColor = NSColor.clear.cgColor
-    layer.strokeColor = color.withAlphaComponent(opacity).cgColor
-    layer.lineWidth = geometry.lineWidth
-    layer.lineCap = .round
-    layer.shadowColor = color.cgColor
-    layer.shadowOffset = .zero
-    layer.shadowRadius = max(7.0, geometry.lineWidth * 1.9)
-    layer.shadowOpacity = Float(min(1.0, opacity + 0.18))
-    layer.opacity = Float(opacity)
-    layer.strokeStart = 0
-    layer.strokeEnd = 1
-
-    addOpacityPulseAnimation(
-      to: layer,
-      minOpacity: max(0.22, opacity * 0.28),
-      maxOpacity: min(1.0, opacity),
-      duration: max(0.2, cycleSeconds / 2.0),
-      repeatCount: max(1, repeatCount) * 2
-    )
-
-    let widthPulse = CABasicAnimation(keyPath: "lineWidth")
-    widthPulse.fromValue = max(1.0, geometry.lineWidth * 0.75)
-    widthPulse.toValue = geometry.lineWidth * 1.2
-    widthPulse.autoreverses = true
-    widthPulse.duration = max(0.2, cycleSeconds / 2.0)
-    widthPulse.repeatCount = Float(max(1, repeatCount) * 2)
-    widthPulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-    widthPulse.fillMode = .forwards
-    widthPulse.isRemovedOnCompletion = false
-    layer.add(widthPulse, forKey: "pulseLineWidth")
-
-    return layer
-  }
-
-  private func buildDashLayer(
-    geometry: EdgeGeometry,
-    color: NSColor,
-    opacity: CGFloat,
-    cycleSeconds: CFTimeInterval,
-    repeatCount: Int
-  ) -> CAShapeLayer {
-    let layer = CAShapeLayer()
-    layer.frame = geometry.frame
-    layer.path = geometry.path
-    layer.fillColor = NSColor.clear.cgColor
-    layer.strokeColor = color.withAlphaComponent(opacity).cgColor
-    layer.lineWidth = geometry.lineWidth
-    layer.lineCap = .round
-    layer.lineDashPattern = [
-      NSNumber(value: max(4.0, Double(geometry.lineWidth * 1.2))),
-      NSNumber(value: max(6.0, Double(geometry.lineWidth * 2.1))),
-    ]
-    layer.shadowColor = color.cgColor
-    layer.shadowOffset = .zero
-    layer.shadowRadius = max(6.0, geometry.lineWidth * 1.6)
-    layer.shadowOpacity = Float(min(1.0, opacity + 0.1))
-    layer.opacity = Float(opacity)
-    layer.strokeStart = 0
-    layer.strokeEnd = 1
-
-    let dashCycle = max(50.0, Double(geometry.lineWidth * 14.0))
-    let dashPhase = CABasicAnimation(keyPath: "lineDashPhase")
-    dashPhase.fromValue = 0.0
-    dashPhase.toValue = -dashCycle
-    dashPhase.duration = cycleSeconds
-    dashPhase.repeatCount = Float(max(1, repeatCount))
-    dashPhase.timingFunction = CAMediaTimingFunction(name: .linear)
-    dashPhase.fillMode = .forwards
-    dashPhase.isRemovedOnCompletion = false
-    layer.add(dashPhase, forKey: "dashFlow")
-
-    addOpacityPulseAnimation(
-      to: layer,
-      minOpacity: max(0.25, opacity * 0.55),
-      maxOpacity: min(1.0, opacity),
-      duration: max(0.2, cycleSeconds / 2.0),
-      repeatCount: max(1, repeatCount) * 2
-    )
-
-    return layer
-  }
-
-  private func buildCornerLayer(
-    geometry: EdgeGeometry,
-    color: NSColor,
-    opacity: CGFloat,
-    cycleSeconds: CFTimeInterval,
-    repeatCount: Int
-  ) -> CAShapeLayer {
-    let segment = max(22.0, geometry.lineWidth * 3.2)
-    let cornerPath = makeCornerPath(
-      rect: geometry.roundedRect,
-      cornerRadius: geometry.cornerRadius,
-      segment: segment
-    )
-
-    let layer = CAShapeLayer()
-    layer.frame = geometry.frame
-    layer.path = cornerPath
-    layer.fillColor = NSColor.clear.cgColor
-    layer.strokeColor = color.withAlphaComponent(opacity).cgColor
-    layer.lineWidth = max(1.0, geometry.lineWidth * 0.95)
-    layer.lineCap = .round
-    layer.shadowColor = color.cgColor
-    layer.shadowOffset = .zero
-    layer.shadowRadius = max(7.0, geometry.lineWidth * 2.0)
-    layer.shadowOpacity = Float(min(1.0, opacity + 0.2))
-    layer.opacity = Float(opacity)
-    layer.strokeStart = 0
-    layer.strokeEnd = 1
-
-    let reveal = CABasicAnimation(keyPath: "strokeEnd")
-    reveal.fromValue = 0.25
-    reveal.toValue = 1.0
-    reveal.autoreverses = true
-    reveal.duration = max(0.2, cycleSeconds / 2.0)
-    reveal.repeatCount = Float(max(1, repeatCount) * 2)
-    reveal.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-    reveal.fillMode = .forwards
-    reveal.isRemovedOnCompletion = false
-    layer.add(reveal, forKey: "cornerReveal")
-
-    addOpacityPulseAnimation(
-      to: layer,
-      minOpacity: max(0.2, opacity * 0.45),
-      maxOpacity: min(1.0, opacity),
-      duration: max(0.2, cycleSeconds / 2.0),
-      repeatCount: max(1, repeatCount) * 2
-    )
-
-    return layer
-  }
-
-  private func buildRainbowLayerGroup(
-    geometry: EdgeGeometry,
-    baseColor: NSColor,
-    opacity: CGFloat,
-    cycleSeconds: CFTimeInterval,
-    repeatCount: Int
-  ) -> CALayer {
-    let container = CALayer()
-    container.frame = geometry.frame
-
-    let glowLayer = CAShapeLayer()
-    glowLayer.frame = geometry.frame
-    glowLayer.path = geometry.path
-    glowLayer.fillColor = NSColor.clear.cgColor
-    glowLayer.strokeColor = baseColor.withAlphaComponent(max(0.18, opacity * 0.26)).cgColor
-    glowLayer.lineWidth = geometry.lineWidth * 1.35
-    glowLayer.lineCap = .round
-    glowLayer.shadowColor = baseColor.cgColor
-    glowLayer.shadowOffset = .zero
-    glowLayer.shadowRadius = max(9.0, geometry.lineWidth * 2.2)
-    glowLayer.shadowOpacity = Float(min(1.0, opacity + 0.22))
-    glowLayer.opacity = Float(max(0.2, opacity * 0.58))
-    container.addSublayer(glowLayer)
-
-    let gradient = CAGradientLayer()
-    gradient.frame = geometry.frame
-    gradient.colors = [
-      NSColor.systemRed.withAlphaComponent(opacity).cgColor,
-      NSColor.systemOrange.withAlphaComponent(opacity).cgColor,
-      NSColor.systemYellow.withAlphaComponent(opacity).cgColor,
-      NSColor.systemGreen.withAlphaComponent(opacity).cgColor,
-      NSColor.cyan.withAlphaComponent(opacity).cgColor,
-      NSColor.systemBlue.withAlphaComponent(opacity).cgColor,
-      NSColor.systemPurple.withAlphaComponent(opacity).cgColor,
-      NSColor.systemPink.withAlphaComponent(opacity).cgColor,
-      NSColor.systemRed.withAlphaComponent(opacity).cgColor,
-    ]
-    gradient.locations = [
-      NSNumber(value: 0.0),
-      NSNumber(value: 0.14),
-      NSNumber(value: 0.28),
-      NSNumber(value: 0.42),
-      NSNumber(value: 0.56),
-      NSNumber(value: 0.7),
-      NSNumber(value: 0.84),
-      NSNumber(value: 0.92),
-      NSNumber(value: 1.0),
-    ]
-    gradient.startPoint = CGPoint(x: 0.0, y: 0.0)
-    gradient.endPoint = CGPoint(x: 1.0, y: 1.0)
-
-    let maskLayer = CAShapeLayer()
-    maskLayer.frame = geometry.frame
-    maskLayer.path = geometry.path
-    maskLayer.fillColor = NSColor.clear.cgColor
-    maskLayer.strokeColor = NSColor.white.cgColor
-    maskLayer.lineWidth = geometry.lineWidth
-    maskLayer.lineCap = .round
-    maskLayer.strokeStart = 0
-    maskLayer.strokeEnd = 1
-    gradient.mask = maskLayer
-    container.addSublayer(gradient)
-
-    let rotate = CABasicAnimation(keyPath: "transform.rotation.z")
-    rotate.fromValue = 0.0
-    rotate.toValue = Double.pi * 2.0
-    rotate.duration = cycleSeconds
-    rotate.repeatCount = Float(max(1, repeatCount))
-    rotate.timingFunction = CAMediaTimingFunction(name: .linear)
-    rotate.fillMode = .forwards
-    rotate.isRemovedOnCompletion = false
-    gradient.add(rotate, forKey: "rainbowRotate")
-
-    let shift = CABasicAnimation(keyPath: "locations")
-    shift.fromValue = [
-      NSNumber(value: 0.0), NSNumber(value: 0.14), NSNumber(value: 0.28),
-      NSNumber(value: 0.42), NSNumber(value: 0.56), NSNumber(value: 0.7),
-      NSNumber(value: 0.84), NSNumber(value: 0.92), NSNumber(value: 1.0),
-    ]
-    shift.toValue = [
-      NSNumber(value: 1.0), NSNumber(value: 1.14), NSNumber(value: 1.28),
-      NSNumber(value: 1.42), NSNumber(value: 1.56), NSNumber(value: 1.7),
-      NSNumber(value: 1.84), NSNumber(value: 1.92), NSNumber(value: 2.0),
-    ]
-    shift.duration = cycleSeconds
-    shift.repeatCount = Float(max(1, repeatCount))
-    shift.timingFunction = CAMediaTimingFunction(name: .linear)
-    shift.fillMode = .forwards
-    shift.isRemovedOnCompletion = false
-    gradient.add(shift, forKey: "rainbowShift")
-
-    addOpacityPulseAnimation(
-      to: container,
-      minOpacity: max(0.4, opacity * 0.64),
-      maxOpacity: 1.0,
-      duration: max(0.25, cycleSeconds / 2.0),
-      repeatCount: max(1, repeatCount) * 2
-    )
-
-    return container
-  }
-
-  private func addOpacityPulseAnimation(
-    to layer: CALayer,
-    minOpacity: CGFloat,
-    maxOpacity: CGFloat,
-    duration: CFTimeInterval,
-    repeatCount: Int
-  ) {
-    let pulse = CABasicAnimation(keyPath: "opacity")
-    pulse.fromValue = minOpacity
-    pulse.toValue = maxOpacity
-    pulse.autoreverses = true
-    pulse.duration = duration
-    pulse.repeatCount = Float(max(1, repeatCount))
-    pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-    pulse.fillMode = .forwards
-    pulse.isRemovedOnCompletion = false
-    layer.add(pulse, forKey: "opacityPulse")
-  }
-
-  private func makeCornerPath(
-    rect: CGRect,
-    cornerRadius: CGFloat,
-    segment: CGFloat
-  ) -> CGPath {
-    let path = CGMutablePath()
-    let seg = min(segment, min(rect.width, rect.height) * 0.28)
-    let radius = max(8.0, min(cornerRadius, seg))
-
-    path.move(to: CGPoint(x: rect.minX, y: rect.minY + seg))
-    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
-    path.addQuadCurve(
-      to: CGPoint(x: rect.minX + radius, y: rect.minY),
-      control: CGPoint(x: rect.minX, y: rect.minY)
-    )
-    path.addLine(to: CGPoint(x: rect.minX + seg, y: rect.minY))
-
-    path.move(to: CGPoint(x: rect.maxX - seg, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
-    path.addQuadCurve(
-      to: CGPoint(x: rect.maxX, y: rect.minY + radius),
-      control: CGPoint(x: rect.maxX, y: rect.minY)
-    )
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + seg))
-
-    path.move(to: CGPoint(x: rect.maxX, y: rect.maxY - seg))
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
-    path.addQuadCurve(
-      to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
-      control: CGPoint(x: rect.maxX, y: rect.maxY)
-    )
-    path.addLine(to: CGPoint(x: rect.maxX - seg, y: rect.maxY))
-
-    path.move(to: CGPoint(x: rect.minX + seg, y: rect.maxY))
-    path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
-    path.addQuadCurve(
-      to: CGPoint(x: rect.minX, y: rect.maxY - radius),
-      control: CGPoint(x: rect.minX, y: rect.maxY)
-    )
-    path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - seg))
-
-    return path
   }
 }

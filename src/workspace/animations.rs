@@ -21,7 +21,7 @@ pub(super) fn poster(id: &str) -> Option<Arc<RenderImage>> {
 }
 
 fn load_clip(id: &str, owner: Weak<str>, poster: bool) -> Option<Clip> {
-    let (frames, duration) = (crate::platform::FRAME_DECODER?)(id, owner, poster)?;
+    let (frames, duration) = crate::platform::decode_frames(id, owner, poster)?;
     let (width, height) = frames.first()?.buffer().dimensions();
     Some(Clip {
         frames: Arc::new(RenderImage::new(frames)),
@@ -487,43 +487,45 @@ impl Settings {
                     .flex_1()
                     .min_w_0(),
                 )
-                .child(
-                    u.button("导入透明视频…", |s, _, cx| {
-                        let rx = sounds::pick(MediaTab::Animations, None);
-                        // A background import may finish after switching to another draft.
-                        let draft = s.inputs["/d/name"].entity_id();
-                        cx.spawn(async move |weak, cx| {
-                            let Ok((success, file)) = rx.recv().await else {
-                                return;
-                            };
-                            let _ = weak.update(cx, |s, cx| {
-                                if s.inputs
-                                    .get("/d/name")
-                                    .is_none_or(|i| i.entity_id() != draft)
-                                {
+                .when(crate::platform::CUSTOM_MOVIES, |r| {
+                    r.child(
+                        u.button("导入透明视频…", |s, _, cx| {
+                            let rx = sounds::pick(MediaTab::Animations, None);
+                            // A background import may finish after switching to another draft.
+                            let draft = s.inputs["/d/name"].entity_id();
+                            cx.spawn(async move |weak, cx| {
+                                let Ok((success, file)) = rx.recv().await else {
                                     return;
-                                }
-                                if success {
-                                    match media(json!(["animation-files"])) {
-                                        Ok(files) => {
-                                            s.animations = files;
-                                            s.data["d"]["cfg"]["animation"] =
-                                                json!(format!("custom:{file}"));
-                                            s.note("已导入并选中动画特效");
-                                        }
-                                        Err(e) => s.note(e),
+                                };
+                                let _ = weak.update(cx, |s, cx| {
+                                    if s.inputs
+                                        .get("/d/name")
+                                        .is_none_or(|i| i.entity_id() != draft)
+                                    {
+                                        return;
                                     }
-                                } else {
-                                    s.note(file);
-                                }
-                                cx.notify()
-                            });
+                                    if success {
+                                        match media(json!(["animation-files"])) {
+                                            Ok(files) => {
+                                                s.animations = files;
+                                                s.data["d"]["cfg"]["animation"] =
+                                                    json!(format!("custom:{file}"));
+                                                s.note("已导入并选中动画特效");
+                                            }
+                                            Err(e) => s.note(e),
+                                        }
+                                    } else {
+                                        s.note(file);
+                                    }
+                                    cx.notify()
+                                });
+                            })
+                            .detach();
+                            Ok(())
                         })
-                        .detach();
-                        Ok(())
-                    })
-                    .bg(u.bg()),
-                ),
+                        .bg(u.bg()),
+                    )
+                }),
         )
     }
 }

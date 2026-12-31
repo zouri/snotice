@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+pub mod effects;
 pub mod hooks;
 pub mod notification;
 pub mod storage;

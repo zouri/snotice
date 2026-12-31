@@ -1,7 +1,9 @@
+mod overlay;
+pub use overlay::{cursor_display, hide_overlay, show_overlay};
 mod audio;
 mod tray;
-pub use audio::stop_tone as stop_effects;
-pub use audio::{DEFAULT_TONE, media, pick, preview_tone, stop_tone, tone_position};
+pub use crate::media::stop_all as stop_effects;
+pub use audio::{DEFAULT_TONE, native_media, pick, reveal, system_sounds};
 use snotice_core::Shortcut;
 pub use tray::{install, refresh_tray, send, set_hotkey};
 use windows_registry::CURRENT_USER;
@@ -9,10 +11,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
 };
 
-pub const MEDIA_MANAGER: bool = false;
 pub const SHOW_ON_CREATE: bool = true;
-pub const EFFECT_IDS: &[usize] = &[0, 4];
-pub const FRAME_DECODER: Option<super::FrameDecoder> = None;
+pub(crate) use crate::effects::movie::preview as decode_frames;
 pub const NATIVE_APPEARANCE: Option<fn(i32)> = None;
 
 pub fn screen_aspect(cursor: bool) -> f32 {
@@ -110,7 +110,7 @@ pub fn request_example(address: &str, body: &str) -> String {
 #[test]
 fn unsupported_effects_do_not_partially_deliver() {
     use serde_json::json;
-    let rule = json!({"name":"test","enabled":true,"fields":[],"fx":[0,1],"body":"hello","cfg":{}});
+    let rule = json!({"name":"test","enabled":true,"fields":[],"fx":[0,5],"body":"hello","cfg":{"animation":"custom:missing.mov"}});
     let config = crate::notification::config(0);
     let pending = tokio::sync::Semaphore::new(1);
     let result = tokio::runtime::Builder::new_current_thread()

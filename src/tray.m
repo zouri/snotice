@@ -2,6 +2,35 @@
 #import <Carbon/Carbon.h>
 
 extern void command(int tag);
+extern void reset_surfaces(void);
+
+uint32_t cursor_screen(void) {
+    for (NSScreen *screen in NSScreen.screens) {
+        if (NSPointInRect(NSEvent.mouseLocation, screen.frame))
+            return [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    }
+    return 0;
+}
+
+bool show_surface(void *view, uint32_t display) {
+    NSWindow *window = [(__bridge NSView *)view window];
+    if (!window) return false;
+    for (NSScreen *screen in NSScreen.screens) {
+        if ([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue] != display) continue;
+        window.ignoresMouseEvents = YES;
+        window.hasShadow = NO;
+        window.hidesOnDeactivate = NO;
+        window.level = NSStatusWindowLevel + 1;
+        window.opaque = NO;
+        window.backgroundColor = NSColor.clearColor;
+        window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+            NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
+        [window setFrame:screen.frame display:NO];
+        [window orderFrontRegardless];
+        return true;
+    }
+    return false;
+}
 
 static OSStatus hotkeyPressed(EventHandlerCallRef next, EventRef event, void *context) {
     EventHotKeyID key;
@@ -72,6 +101,10 @@ static NoticeMenu *target;
 
 void install(void) {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { reset_surfaces(); }];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { reset_surfaces(); }];
     target = [NoticeMenu new];
     status = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     NSImage *icon = [NSBundle.mainBundle imageForResource:@"menubar"];

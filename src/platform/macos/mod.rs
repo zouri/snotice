@@ -1,6 +1,6 @@
 use serde_json::Value;
 use snotice_core::Shortcut;
-use std::ffi::CString;
+
 mod media;
 pub use media::*;
 
@@ -40,13 +40,7 @@ mod native {
         pub fn login_item(change: i32) -> i32;
         pub fn set_hotkey(tag: i32, enable: bool) -> bool;
         pub fn stop_effects();
-        pub fn preview_custom_tone(
-            file: *const std::ffi::c_char,
-            volume: f64,
-            start: f64,
-            end: f64,
-        ) -> f64;
-        pub fn tone_position(seconds: f64) -> f64;
+
     }
 }
 
@@ -55,11 +49,9 @@ pub fn install() -> Result<(), String> {
     unsafe { native::install() };
     Ok(())
 }
-pub const MEDIA_MANAGER: bool = true;
+
 pub const SHOW_ON_CREATE: bool = false;
-pub const EFFECT_IDS: &[usize] = &[0, 1, 2, 3, 4, 5];
 pub const DEFAULT_TONE: &str = "system:Glass.aiff";
-pub const FRAME_DECODER: Option<super::FrameDecoder> = Some(decode_frames);
 pub const NATIVE_APPEARANCE: Option<fn(i32)> = Some(panel_appearance);
 pub fn refresh_tray() {
     unsafe { native::refresh_tray() }
@@ -77,21 +69,8 @@ pub fn set_hotkey(tag: i32, enable: bool) -> bool {
     unsafe { native::set_hotkey(tag, enable) }
 }
 pub fn stop_effects() {
+    crate::media::stop_all();
     unsafe { native::stop_effects() }
-}
-pub fn stop_tone() {
-    unsafe {
-        native::preview_custom_tone(std::ptr::null(), 0., -1., -1.);
-    }
-}
-pub fn preview_tone(file: &str, volume: f64, start: f64, end: f64) -> f64 {
-    let Ok(file) = CString::new(file) else {
-        return -1.;
-    };
-    unsafe { native::preview_custom_tone(file.as_ptr(), volume, start, end) }
-}
-pub fn tone_position(seconds: f64) -> f64 {
-    unsafe { native::tone_position(seconds) }
 }
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -135,4 +114,32 @@ pub fn request_example(address: &str, body: &str) -> String {
         quote(address),
         quote(body)
     )
+}
+pub fn cursor_display(id: u32) -> bool {
+    unsafe extern "C" {
+        fn cursor_screen() -> u32;
+    }
+    unsafe { cursor_screen() == id }
+}
+
+pub fn show_overlay(w: &gpui::Window, id: u32) -> Result<(), String> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    unsafe extern "C" {
+        fn show_surface(view: *mut std::ffi::c_void, display: u32) -> bool;
+    }
+    if let Ok(handle) = HasWindowHandle::window_handle(w)
+        && let RawWindowHandle::AppKit(view) = handle.as_raw()
+        && unsafe { show_surface(view.ns_view.as_ptr(), id) }
+    {
+        return Ok(());
+    }
+    Err("无法显示透明窗口".into())
+}
+pub fn hide_overlay(w: &mut gpui::Window) {
+    w.remove_window();
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn reset_surfaces() {
+    crate::effects::reset();
 }

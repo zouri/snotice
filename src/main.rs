@@ -1,6 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod effects;
 mod hooks;
 mod hotkeys;
+mod media;
 mod notification;
 mod server;
 mod triggers;
@@ -29,6 +31,7 @@ fn main() {
             let startup = if child {
                 panel::connect()
             } else {
+                effects::init(cx);
                 platform::install().and_then(|()| server::start())
             };
             if let Err(error) = startup {

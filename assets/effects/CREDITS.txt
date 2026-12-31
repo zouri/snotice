@@ -27,4 +27,5 @@ portal.mov — 星旋召唤门 / Portal Turns
 
 Changes: Selected and retimed original animation clips, adjusted materials, camera and lighting,
 added motion, particles, light streaks and fades, rendered transparent MOVs and PNG thumbnails.
+Windows WebP versions were transcoded from these MOVs at 600 x 500, 20 fps with alpha.
 These rendered adaptations are also provided under CC BY 4.0.

@@ -21,7 +21,7 @@ pub fn pick(kind: MediaKind, replacement: Option<&str>) -> async_channel::Receiv
     let (tx, rx) = async_channel::bounded::<(bool, String)>(1);
     let context = Box::into_raw(Box::new(tx)).cast();
     match kind {
-        MediaKind::Sounds => unsafe { sound_import(context, imported) },
+        MediaKind::Sounds => unsafe { sound_import(context, picked_sound) },
         MediaKind::Animations => {
             let Ok(file) = replacement.map(CString::new).transpose() else {
                 imported(context, false, c"文件名无效".as_ptr());
@@ -49,7 +49,35 @@ extern "C" fn imported(context: *mut c_void, success: bool, value: *const c_char
         let _ = tx.try_send((success, message));
     }
 }
-pub fn media(message: Value) -> std::result::Result<Value, String> {
+extern "C" fn picked_sound(context: *mut c_void, success: bool, value: *const c_char) {
+    let tx = unsafe { Box::from_raw(context.cast::<Import>()) };
+    if !success || value.is_null() {
+        return;
+    }
+    let path = unsafe { CStr::from_ptr(value) }
+        .to_string_lossy()
+        .into_owned();
+    std::thread::spawn(move || {
+        let _ = tx.try_send(match crate::media::import(std::path::Path::new(&path)) {
+            Ok(name) => (true, name),
+            Err(e) => (false, e),
+        });
+    });
+}
+
+pub fn system_sounds() -> Result<std::path::PathBuf, String> {
+    Ok("/System/Library/Sounds".into())
+}
+pub fn reveal(path: &std::path::Path) -> Result<(), String> {
+    std::process::Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub fn native_media(message: Value) -> std::result::Result<Value, String> {
     let raw = CString::new(message.to_string()).unwrap();
     let reply = unsafe { sound_request(raw.as_ptr()) };
     if reply.is_null() {

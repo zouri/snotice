@@ -1,5 +1,5 @@
 use super::*;
-pub(super) use crate::platform::{media, pick};
+pub(super) use crate::{media::media, platform::pick};
 use effects::Track;
 #[derive(Default)]
 pub(super) struct Audio {
@@ -169,18 +169,16 @@ impl Settings {
                 })
                 .bg(u.bg()),
             )
-            .when(crate::platform::MEDIA_MANAGER, |r| {
-                r.child(
-                    u.button("管理", |s, _, _| {
-                        s.audio.pending = None;
-                        panel::ask(json!(["preview-tone", null]))?;
-                        s.audio.library = media(json!(["list", true]))?;
-                        s.modal = Some(Modal::Sounds);
-                        Ok(())
-                    })
-                    .bg(u.bg()),
-                )
-            })
+            .child(
+                u.button("管理", |s, _, _| {
+                    s.audio.pending = None;
+                    panel::ask(json!(["preview-tone", null]))?;
+                    s.audio.library = media(json!(["list", true]))?;
+                    s.modal = Some(Modal::Sounds);
+                    Ok(())
+                })
+                .bg(u.bg()),
+            )
     }
     fn refresh_library(&mut self) -> Done {
         self.stop_audio();
@@ -203,9 +201,9 @@ impl Settings {
         self.stop_audio();
         let f = f.to_owned();
         self.check(
-            "移到废纸篓",
+            "移到回收站",
             format!(
-                "将“{}”移到废纸篓？原始音频文件不会被删除。",
+                "将“{}”移到回收站？原始音频文件不会被删除。",
                 strv(&self.audio.library["names"][&f])
             ),
             move |s, _, _| {
@@ -304,7 +302,7 @@ impl Settings {
             if a.trim != f {
                 let mut actions = opts(&[("rename", "重命名")]);
                 if standalone {
-                    actions.push(("reveal".into(), "在 Finder 中显示".into()));
+                    actions.push(("reveal".into(), "显示所在位置".into()));
                 }
                 if users.is_empty() {
                     actions.push(("asset-delete".into(), "删除提示音…".into()));
@@ -382,10 +380,7 @@ impl Settings {
         self.bind("/form/end", "", w, cx);
         let read = cx.background_executor().spawn({
             let f = file.clone();
-            async move {
-                media(json!(["waveform", f]))
-                    .and_then(|v| serde_json::from_value::<Vec<f32>>(v).map_err(|e| e.to_string()))
-            }
+            async move { crate::media::waveform(&f) }
         });
         cx.spawn(async move |weak, cx| {
             let result = read.await;

@@ -176,6 +176,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_RBUTTONUP => menu(hwnd),
             _ => {}
         },
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => crate::effects::reset(),
         WM_HOTKEY => crate::command(wp as i32),
         HOTKEY => unsafe {
             return if lp == 0 {
@@ -209,24 +210,6 @@ pub fn set_hotkey(tag: i32, enable: bool) -> bool {
 }
 
 pub async fn send(payload: Value) -> i32 {
-    if payload["category"] == "sound" {
-        return tokio::task::spawn_blocking(move || {
-            let id = payload["soundName"].as_str().unwrap_or(super::DEFAULT_TONE);
-            let id = if id == "system:Glass.aiff" {
-                super::DEFAULT_TONE
-            } else {
-                id
-            };
-            super::audio::play(
-                id,
-                payload["soundVolume"].as_f64().unwrap_or(0.2),
-                payload["soundPreview"] == true,
-            )
-            .map_or(500, |_| 200)
-        })
-        .await
-        .unwrap_or(500);
-    }
     if payload["category"] != "" {
         return 501;
     }
