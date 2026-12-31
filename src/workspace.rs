@@ -421,6 +421,25 @@ impl Settings {
         self.init_sections(cx);
         self.focus.focus(w);
         self.reload();
+        if matches!(page, Page::List | Page::Detail(_)) {
+            // Refresh once per visit, never scan the filesystem while rendering rows.
+            let rules = arr(&self.cfg["hooks"]);
+            if rules.iter().any(|r| {
+                matches!(
+                    strv(&r["cfg"]["tone"]).split_once(':'),
+                    Some(("custom" | "system", _))
+                )
+            }) {
+                self.audio.library = media(json!(["list", false])).unwrap_or_default();
+            }
+            if crate::platform::desktop().custom_movies()
+                && rules
+                    .iter()
+                    .any(|r| strv(&r["cfg"]["animation"]).starts_with("custom:"))
+            {
+                self.animations = media(json!(["animation-files"])).unwrap_or_default();
+            }
+        }
         if page.logs() {
             self.read_logs(!reading, cx);
         }

@@ -21,10 +21,12 @@ fn main() {
         "cargo:rustc-link-search=native={}/lib/swift/macosx",
         usr.display()
     );
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    let minimum = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "13.0".into());
     let target = env::var("TARGET")
         .unwrap()
         .replace("aarch64", "arm64")
-        .replace("-darwin", "-macosx13.0");
+        .replace("-darwin", &format!("-macosx{minimum}"));
     assert!(
         Command::new("xcrun")
             .args([

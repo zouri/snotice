@@ -15,7 +15,7 @@ for id in speed dragon royal portal; do
     cp "assets/effects/$id.mov" "$resources/Effects/"
 done
 cp assets/effects/CREDITS.txt "$resources/Effects/"
-cp Info.plist "$app/Contents/"
+cp packaging/macos/Info.plist "$app/Contents/"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"

@@ -141,13 +141,16 @@ impl Settings {
                     }
                 }))
         };
-        let overlays = crate::platform::desktop().overlays();
+        let desktop = crate::platform::desktop();
+        let overlays = desktop.overlays();
         col()
             .child(h2("通用设置"))
             .child(h3("应用"))
             .child(
                 group()
-                    .child(switch("登录时启动", "autoLaunchOnLogin"))
+                    .when(desktop.login_startup(), |g| {
+                        g.child(switch("登录时启动", "autoLaunchOnLogin"))
+                    })
                     .child(switch("接收通知", "showNotifications")),
             )
             .child(h3("通知通道"))
@@ -253,9 +256,17 @@ impl Settings {
             _ => self.linked(d)["enabled"] == false,
         }
     }
+    pub(super) fn compatibility_issue(&self, d: &Value) -> Option<&'static str> {
+        crate::platform::desktop().compatibility_issue(
+            d,
+            &self.cfg,
+            &self.audio.library,
+            &self.animations,
+        )
+    }
     pub(super) fn status_error(&self, d: &Value) -> &str {
         if d["enabled"] == true
-            && let Some(issue) = crate::platform::desktop().rule_issue(d, &self.cfg)
+            && let Some(issue) = self.compatibility_issue(d)
         {
             return issue;
         }

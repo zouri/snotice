@@ -12,9 +12,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: rustup update stable --no-self-update
-      - run: cargo +stable test --locked -p snotice-core
-      - run: cargo +stable clippy --locked -p snotice-core --all-targets --no-deps -- -D warnings
+      - run: rustup show active-toolchain
+      - run: cargo test --locked -p snotice-core
+      - run: cargo clippy --locked -p snotice-core --all-targets --no-deps -- -D warnings
 
   desktop:
     strategy:
@@ -24,28 +24,46 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: rustup update stable --no-self-update
+      - run: rustup show active-toolchain
       - name: Install Linux desktop dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libssl-dev libfontconfig1-dev libwayland-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libvulkan-dev xvfb xauth dbus-daemon
-      - run: cargo +stable fmt --all --check
-      - run: cargo +stable test --locked -p snotice
-      - run: cargo +stable clippy --locked -p snotice --all-targets --no-deps -- -D warnings
+          sudo apt-get install -y libasound2-dev libssl-dev libfontconfig1-dev libwayland-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libvulkan-dev xvfb xauth dbus-daemon mesa-vulkan-drivers python3-dbus python3-gi weston fonts-dejavu-core libxkbcommon-dev libxcb-shape0 libxcb-xkb1 xcompmgr
+      - run: cargo fmt --all --check
+      - run: cargo test --locked -p snotice
+      - run: cargo clippy --locked -p snotice --all-targets --no-deps -- -D warnings
       - name: Check notification connections across runtime changes
         if: runner.os == 'Linux'
-        run: dbus-run-session -- cargo +stable test --locked -p snotice isolated_notification_bus -- --ignored
+        run: dbus-run-session -- cargo test --locked -p snotice isolated_notification_bus -- --ignored
       - name: Check X11 shortcut conflicts on an isolated display
         if: runner.os == 'Linux'
-        run: xvfb-run -a cargo +stable test --locked -p snotice isolated_x11_registration -- --ignored
+        run: xvfb-run -a cargo test --locked -p snotice isolated_x11_registration -- --ignored
       - name: Build desktop
-        if: runner.os != 'macOS'
-        run: cargo +stable build --locked -p snotice
+        run: cargo build --locked -p snotice
+      - name: Check X11 and Wayland resident, tray, notification and panel IPC
+        if: runner.os == 'Linux'
+        run: sh tests/linux/desktop.sh
+      - name: Check Windows shortcut conflict and release
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p snotice isolated_windows_registration -- --ignored
+      - name: Check Windows desktop when Explorer is present
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $session = (Get-Process -Id $PID).SessionId
+          if (Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session) {
+            python tests/desktop_smoke.py target/debug/snotice.exe windows --native --overlay
+          } else {
+            Write-Output "::warning::No Explorer in this session; Windows desktop smoke test not run."
+          }
+      - name: Check macOS resident and panel IPC
+        if: runner.os == 'macOS'
+        run: python3 tests/desktop_smoke.py target/debug/snotice macos
       - name: Native media and overlay checks
         if: runner.os == 'macOS'
         run: |
-          for test in tests/*.swift; do
+          for test in tests/macos/*.swift; do
             swiftc "$PWD"/src/platform/macos/*.swift "$test" -o "$RUNNER_TEMP/snotice-test"
             "$RUNNER_TEMP/snotice-test"
           done
@@ -62,7 +80,7 @@ jobs:
       SNOTICE_DIST_DIR: dist/packages
     steps:
       - uses: actions/checkout@v4
-      - run: rustup update stable --no-self-update
+      - run: rustup show active-toolchain
       - name: Install Debian packaging and desktop dependencies
         if: runner.os == 'Linux'
         run: |

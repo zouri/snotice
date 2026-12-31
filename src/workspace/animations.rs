@@ -475,7 +475,12 @@ impl Settings {
             choices.push((format!("custom:{file}"), format!("自定义 · {name}")));
         }
         if !choices.iter().any(|(id, _)| id == selected) {
-            choices.push((selected.to_owned(), format!("{selected}（文件缺失）")));
+            let reason = if crate::platform::desktop().custom_movies() {
+                "文件缺失"
+            } else {
+                "当前平台不支持"
+            };
+            choices.push((selected.to_owned(), format!("{selected}（{reason}）")));
         }
         col().gap_3().child(tiles).child(
             row()

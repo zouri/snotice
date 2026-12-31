@@ -1,2 +1,3 @@
 [env]
+# Cargo has no target-specific [env]; rustc and Swift need the same deployment floor.
 MACOSX_DEPLOYMENT_TARGET = "13.0"

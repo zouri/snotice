@@ -131,6 +131,13 @@ pub fn media(request: Value) -> Result<Value, String> {
         return platform::native_media(request);
     }
     let animation = op.starts_with("animation-");
+    if animation && !platform::desktop().custom_movies() {
+        return if op == "animation-files" {
+            Ok(json!({"custom":[], "names":{}}))
+        } else {
+            Err("当前桌面不支持自定义 MOV".into())
+        };
+    }
     let dir = root(if animation { "Effects" } else { "Sounds" })?;
     let files: Vec<String> = if animation {
         serde_json::from_value(platform::native_media(json!(["animation-files"]))?["custom"].take())

@@ -7,9 +7,9 @@ esac
 name="snotice_${version}_${arch}.deb"
 root="$stage/root"
 desktop=net.zouri.snotice.desktop
-desktop-file-validate "packaging/$desktop"
+desktop-file-validate "packaging/linux/$desktop"
 install -Dm755 "$binary" "$root/usr/bin/snotice"
-install -Dm644 "packaging/$desktop" "$root/usr/share/applications/$desktop"
+install -Dm644 "packaging/linux/$desktop" "$root/usr/share/applications/$desktop"
 install -Dm644 assets/icons/app.png "$root/usr/share/icons/hicolor/1024x1024/apps/net.zouri.snotice.png"
 install -Dm644 assets/effects/CREDITS.txt "$root/usr/share/doc/snotice/CREDITS.txt"
 mkdir -p "$stage/debian" "$root/DEBIAN"

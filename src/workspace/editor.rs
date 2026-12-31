@@ -1209,6 +1209,9 @@ impl Settings {
             page = page.child(line);
         }
         page = page.children(self.error_at("/d/effects"));
+        if let Some(issue) = self.compatibility_issue(d) {
+            page = page.child(u.small(issue).text_color(u.danger()));
+        }
         if step == Some(Step::Effects) {
             let open = self.expanded.contains("effect-settings");
             page = page
@@ -1256,6 +1259,9 @@ impl Settings {
         }
         let msg = sample(d);
         for n in fx.iter().filter_map(Value::as_u64).map(|n| n as usize) {
+            if !available.contains(&n) {
+                continue;
+            }
             let key = format!("fx{n}");
             let open = self.expanded.contains(&key);
             let mut panel = col().mb_2().child(

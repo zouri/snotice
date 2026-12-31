@@ -19,12 +19,12 @@
 - `src/media` 统一实现导入、同名去重、素材索引、波形和非破坏性裁剪。原生文件选择器只返回音频路径。文件名是稳定 ID；设置子进程原子写入各目录的 `.snotice.json`，父进程只读。macOS 旧扩展属性仅在尚无对应记录时使用。
 - `core/src/tones.rs` 统一解析 `builtin:`、`system:` 和 `custom:` 提示音 ID。`src/media/builtin.rs` 按需生成并缓存三段单声道 PCM；每次播放使用独立的读取位置。内置提示音不参与文件裁剪和重命名。
 - 父进程的 `src/notification.rs` 将独立提示音交给 Rust 播放，系统通知自身的提示声仍由平台控制。预览和正式触发各有一个播放通道，rodio 输出流在所属线程存活至播放结束。进度和跳转相对裁剪起点。波形在设置子进程后台逐帧取各声道绝对值峰值，最多保留 16384 个采样点。
-- Windows 和 Linux X11 内置动画由 `assets/effects/encode-webp.sh` 离线转码，嵌入可执行文件。`src/effects/movie.rs` 在后台顺序解码，用容量为两帧的队列限制预读，主线程按播放时钟更新纹理。macOS 使用原始 MOV。`tests/AnimationMedia.swift` 检查四个内置 MOV 的缩略图既有透明像素也有可见像素。开发机 FFmpeg 9.0.2 的 `alphaextract,signalstats` 在四个文件第 1 秒均测得 0 至 255 的 Alpha，FFmpeg 不是运行时依赖；Windows 渲染仍需另行验证。
+- Windows 和 Linux X11 内置动画由 `assets/effects/encode-webp.sh` 离线转码，嵌入可执行文件。`src/effects/movie.rs` 在后台顺序解码，用容量为两帧的队列限制预读，主线程按播放时钟更新纹理。macOS 使用原始 MOV。`tests/macos/AnimationMedia.swift` 检查四个内置 MOV 的缩略图既有透明像素也有可见像素。开发机 FFmpeg 9.0.2 的 `alphaextract,signalstats` 在四个文件第 1 秒均测得 0 至 255 的 Alpha，FFmpeg 不是运行时依赖；Windows 渲染仍需另行验证。
 
 ## 父进程
 
 - `src/main.rs` 在初始化 GPUI 前分流 macOS 父进程。`src/platform/macos/resident.rs` 运行 AppKit 的 NSApplication，启动完成后创建菜单栏并启动服务。菜单、快捷键和 IPC 命令异步投递到主队列，由 `resident_command` 处理。Windows 和 Linux 父进程仍由 GPUI 主线程执行相同的命令。macOS 只有 `--panel-child` 初始化 GPUI，父子进程仍共用同一可执行文件。
-- macOS 常驻对照测试：`python3 tests/resident_bench.py before/SNotice.app after/SNotice.app`。每次使用临时配置和独立回环端口，不打开设置。计时从创建进程前到读完首次成功的 `/api/status` 响应，不代表菜单首次可点击时间。两版各预热一次，再按 ABBA 顺序重复四组，比较就绪后 3 秒的 RSS 和物理内存占用中位数，最后各独立运行一次复测 30 秒空闲占用。
+- macOS 常驻对照测试：`python3 tests/macos/resident_bench.py before/SNotice.app after/SNotice.app`。每次使用临时配置和独立回环端口，不打开设置。计时从创建进程前到读完首次成功的 `/api/status` 响应，不代表菜单首次可点击时间。两版各预热一次，再按 ABBA 顺序重复四组，比较就绪后 3 秒的 RSS 和物理内存占用中位数，最后各独立运行一次复测 30 秒空闲占用。
 - src/server.rs 在专用线程运行 Tokio 和 Axum，负责访问控制、REST 和 MCP。通知参数由核心校验，实际投递交给平台层。
 - src/triggers.rs 在父进程按需启动独立的 Tokio 工作线程，管理 IPv4 组播和 MQTT 订阅，不随 HTTP 重启。配置通过 panel.rs 传回父进程；连接状态变化只刷新已经打开的面板。网络触发器和快捷键共用通知校验、通道开关和投递流程。
 - src/hooks.rs 调用核心渲染规则并并发投递组合效果。HTTP 使用 POST /api/hooks/{id}；设备消息按服务 ID 和主题匹配。src/triggers/services.rs 管理多组播及多外部 MQTT 服务，同一服务共享连接，修改配置时只重建受影响的工作任务。

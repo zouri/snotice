@@ -6,6 +6,8 @@
 
 ## 构建与启动
 
+使用 rustup，在仓库根目录运行 Cargo。开发环境和 CI 共用 [rust-toolchain.toml](rust-toolchain.toml) 固定的 Rust、rustfmt 和 Clippy。平台能力、配置迁移和验证步骤见[跨平台开发与迁移](docs/platforms.md)。
+
 规则校验、模板、通知参数和配置文件写入属于独立的 `snotice-core`。在 macOS、Windows 或 Linux 上可用 Rust 2024 工具链运行 `cargo test --locked -p snotice-core`，不需要 GPUI 或 Xcode。Linux 桌面端另需以下依赖。
 
 ### Linux（实验）
@@ -76,7 +78,7 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 `GET /api/status` 和 MCP 的 `snotice_get_status` 都返回 `capabilities`。例如，原生 Wayland 会话返回：
 
 ```json
-{"session":"wayland","effectIds":[0,4],"globalShortcuts":false,"customMovies":false}
+{"session":"wayland","effectIds":[0,4],"globalShortcuts":false,"customMovies":false,"overlays":false,"notificationDuration":false,"loginStartup":true,"reducedMotionSource":"none"}
 ```
 
 `effectIds` 对应触发器的效果编号：0 系统通知、1 边缘闪光、2 全屏闪光、3 弹幕、4 提示音、5 动画。它表示当前桌面后端支持的功能，不代表用户已启用通道、系统已授权或素材存在。触发时先过滤关闭的通道，再检查剩余组合；若含不支持的效果，整组返回 501，不投递其中任何一项。

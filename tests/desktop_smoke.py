@@ -1,0 +1,146 @@
+"""Run against a native SNotice binary in a desktop session, never the user's config."""
+
+import argparse
+from contextlib import contextmanager
+import http.client
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+
+
+def check(condition, detail):
+    if not condition:
+        raise RuntimeError(detail)
+
+
+@contextmanager
+def running(args, env, **options):
+    with subprocess.Popen(args, env=env, **options) as proc:
+        try:
+            yield proc
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=5)
+
+
+def request(port, path, body=None, expected=200):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        data = json.dumps(body).encode() if body is not None else None
+        conn.request("POST" if data else "GET", "/api/" + path, data,
+                     {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        raw = response.read()
+        check(response.status == expected, (path, response.status, raw))
+        return json.loads(raw)
+    finally:
+        conn.close()
+
+
+def ready(proc, port):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        check(proc.poll() is None, f"Resident exited: {proc.returncode}")
+        try:
+            return request(port, "status")
+        except ConnectionRefusedError:
+            time.sleep(0.1)
+    raise TimeoutError("Resident did not start")
+
+
+def panel(binary, env, config):
+    # The parent already owns the config lock and port. A second resident would fail.
+    with running([binary, "--panel-child"], env, stdin=subprocess.PIPE,
+                 stdout=subprocess.PIPE) as child:
+        def reply(name, value):
+            message = json.loads(child.stdout.readline())
+            check(message["request"] == [name], message)
+            send({"id": message["id"], "value": value})
+
+        def send(message):
+            child.stdin.write(json.dumps(message).encode() + b"\n")
+            child.stdin.flush()
+
+        timer = threading.Timer(40, child.kill)
+        timer.start()
+        try:
+            reply("config", config)
+            send({"tag": 1})
+            reply("triggers", {})
+            # Refresh is handled only after open_window has built its first scene.
+            send({"tag": 16})
+            reply("config", config)
+            reply("triggers", {})
+            child.stdin.close()
+            check(child.wait(timeout=15) == 0, "Panel failed to exit on IPC EOF")
+        finally:
+            timer.cancel()
+
+
+def hook(name, effects, **cfg):
+    return dict(id=name, name=name, type=0, enabled=True, fields=[],
+                body="SNotice smoke test", fx=effects, cfg=cfg)
+
+
+def run(args, root):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    missing = uuid.uuid4().hex
+    config = dict(bind=f"127.0.0.1:{port}", allow="127.0.0.1", hooks=[
+        hook("missing", [0, 4], tone=f"custom:{missing}.wav"),
+        hook("movie", [0, 5], animation=f"custom:{missing}.mov"),
+        hook("animation", [5], animation="builtin:speed"),
+        hook("notice", [0]),
+        dict(hook("paused", [0]), enabled=False),
+    ])
+    path = root / "config.json"
+    original = json.dumps(config).encode()
+    path.write_bytes(original)
+    env = dict(os.environ, SNOTICE_CONFIG=str(path), SNOTICE_BIND=config["bind"],
+               SNOTICE_ALLOW=config["allow"])
+    with running([args.binary], env) as proc:
+        status = ready(proc, port)
+        caps = status["capabilities"]
+        check(status["port"] == port and caps["session"] == args.session, status)
+        overlays = args.session != "wayland"
+        check(caps["effectIds"] == ([0, 1, 2, 3, 4, 5] if overlays else [0, 4]), caps)
+        check(caps["globalShortcuts"] == overlays and caps["overlays"] == overlays, caps)
+        check(caps["customMovies"] == (args.session == "macos"), caps)
+        print("Resident and tray initialized:", caps, flush=True)
+        rpc = request(port, "mcp", dict(jsonrpc="2.0", id=1, method="tools/call",
+                                        params={"name": "snotice_get_status"}))
+        check(rpc["result"]["structuredContent"]["body"]["capabilities"] == caps, rpc)
+        request(port, "hooks/paused", {}, 409)
+        request(port, "hooks/missing", {}, 422)
+        request(port, "hooks/movie", {}, 422 if args.session == "macos" else 501)
+        if args.native:
+            request(port, "hooks/notice", {})
+        if args.overlay or not overlays:
+            request(port, "hooks/animation", {}, 200 if overlays else 501)
+            time.sleep(0.5)
+        duplicate = subprocess.run([args.binary], env=env, timeout=10,
+                                   capture_output=True)
+        check(duplicate.returncode == 1 and "无法锁定配置".encode() in duplicate.stderr,
+              (duplicate.returncode, duplicate.stderr))
+        panel(args.binary, env, config)
+        check(request(port, "status")["startedAt"] == status["startedAt"], "Resident restarted")
+        check(path.read_bytes() == original, "Configuration changed during smoke test")
+        print("PASS: HTTP/MCP, trigger preflight, single instance, panel IPC and EOF")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("session", choices=["macos", "windows", "x11", "wayland"])
+    parser.add_argument("--native", action="store_true", help="Send a system notification")
+    parser.add_argument("--overlay", action="store_true", help="Play a built-in animation")
+    with tempfile.TemporaryDirectory() as tmp:
+        run(parser.parse_args(), Path(tmp))

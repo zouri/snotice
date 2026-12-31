@@ -1,4 +1,4 @@
-"""macOS: python3 tests/resident_bench.py before/SNotice.app after/SNotice.app"""
+"""macOS: python3 tests/macos/resident_bench.py before/SNotice.app after/SNotice.app"""
 
 import ctypes
 import http.client
