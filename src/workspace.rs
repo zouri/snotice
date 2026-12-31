@@ -60,17 +60,13 @@ fn uid() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
-unsafe extern "C" {
-    fn panel_appearance(mode: i32);
-    fn snotice_reduce_motion() -> i32;
-}
 pub fn appearance() {
     let mode = match strv(&prefs::current()["appearance"]) {
         "light" => 1,
         "dark" => 2,
         _ => 0,
     };
-    unsafe { panel_appearance(mode) }
+    crate::platform::panel_appearance(mode);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -84,11 +80,7 @@ pub enum Page {
     Edit(Option<usize>),
     Detail(usize),
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum MediaTab {
-    Sounds,
-    Animations,
-}
+pub use crate::platform::MediaKind as MediaTab;
 impl Page {
     fn defer_logs(self, scrolled: bool, expanded: &HashSet<String>) -> bool {
         matches!(self, Self::Logs | Self::Detail(_))
@@ -216,7 +208,7 @@ impl Settings {
             fonts: Value::Null,
             start: Instant::now(),
             paused_at: (!w.is_window_active()).then(Instant::now),
-            reduced_motion: unsafe { snotice_reduce_motion() != 0 },
+            reduced_motion: crate::platform::reduce_motion(),
             drag: None,
         };
         s.navigate(page, w, cx);
@@ -262,7 +254,7 @@ impl Settings {
                 if weak
                     .update(cx, |s, cx| {
                         if matches!(s.page, Page::Edit(_)) {
-                            let reduced = unsafe { snotice_reduce_motion() != 0 };
+                            let reduced = crate::platform::reduce_motion();
                             if reduced != s.reduced_motion {
                                 s.reduced_motion = reduced;
                                 cx.notify();
@@ -398,7 +390,7 @@ impl Settings {
             });
         }
         self.page = page;
-        self.reduced_motion = unsafe { snotice_reduce_motion() != 0 };
+        self.reduced_motion = crate::platform::reduce_motion();
         self.scroll = ScrollHandle::new();
         self.row_anchor = Default::default();
         self.expanded.clear();

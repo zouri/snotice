@@ -90,9 +90,7 @@ enum Input {
 fn join(addr: SocketAddrV4) -> std::io::Result<UdpSocket> {
     use socket2::{Domain, Socket, Type};
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
-    socket.set_reuse_address(true)?;
-    #[cfg(target_os = "macos")]
-    socket.set_reuse_port(true)?;
+    crate::platform::configure_multicast(&socket)?;
     socket.bind(&addr.into())?;
     socket.join_multicast_v4(addr.ip(), &Ipv4Addr::UNSPECIFIED)?;
     socket.set_nonblocking(true)?;

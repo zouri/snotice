@@ -1,12 +1,11 @@
 use serde_json::{Value, json};
+pub use snotice_core::notification::{DISPLAYS, STYLES};
 use std::{
     collections::VecDeque,
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
 };
-pub const STYLES: [&str; 6] = ["sweep", "pulse", "dual", "dash", "corner", "rainbow"];
-pub const DISPLAYS: [&str; 3] = ["primary", "cursor", "all"];
 static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
 struct Store {
     path: PathBuf,
@@ -53,9 +52,7 @@ pub fn record(entry: RequestLog) {
         request: entry,
     });
 }
-unsafe extern "C" {
-    pub fn login_item(change: i32) -> i32;
-}
+
 fn valid(key: &str, v: &Value) -> bool {
     match key {
         "hooks" => crate::hooks::validate(v).is_ok(),
@@ -102,16 +99,12 @@ fn read(path: &Path) -> Result<Value, String> {
     Ok(saved)
 }
 pub fn load() -> Result<(PathBuf, Value), String> {
-    let path = match std::env::var_os("SNOTICE_CONFIG") {
-        Some(p) => PathBuf::from(p),
-        None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME missing")?)
-            .join("Library/Application Support/net.zouri.snotice/config.json"),
-    };
+    let path = snotice_core::storage::config_path()?;
     let saved = read(&path)?;
     Ok((path, saved))
 }
 pub fn init(path: PathBuf, saved: Value, mut live: Value) {
-    live["autoLaunchOnLogin"] = json!(unsafe { login_item(-1) } == 1);
+    live["autoLaunchOnLogin"] = json!(crate::platform::login_item(-1) == 1);
     STORE
         .set(Mutex::new(Store { path, saved, live }))
         .ok()
@@ -148,25 +141,7 @@ pub fn login_status(state: i32) {
     }
     store.live["autoLaunchOnLogin"] = json!(state == 1);
 }
-fn write(path: &Path, saved: &Value) -> std::io::Result<()> {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    fs::create_dir_all(path.parent().unwrap())?;
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut f = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    let result = (|| {
-        f.write_all(&serde_json::to_vec_pretty(saved)?)?;
-        f.sync_all()?;
-        fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    result
-}
+use snotice_core::storage::write;
 pub fn set(key: &str, v: Value) -> Result<(), String> {
     if key == "services" {
         crate::triggers::validate_services(&v)?;

@@ -50,12 +50,7 @@ pub fn ask(request: Value) -> Result<Value, String> {
     }
 }
 
-unsafe extern "C" {
-    fn stop_effects();
-    fn preview_custom_tone(file: *const std::ffi::c_char, volume: f64, start: f64, end: f64)
-    -> f64;
-    fn tone_position(seconds: f64) -> f64;
-}
+use crate::platform;
 
 type TestReply = Mutex<Option<mpsc::Receiver<String>>>;
 static TEST: TestReply = Mutex::new(None);
@@ -195,10 +190,10 @@ fn respond(request: Value) -> Value {
         }
         Some("tone-position") => {
             let seconds = request[1].as_f64().unwrap_or(-1.);
-            json!(unsafe { tone_position(seconds) })
+            json!(platform::tone_position(seconds))
         }
         Some("preview-tone") if request[1].is_null() => {
-            unsafe { preview_custom_tone(std::ptr::null(), 0., -1., -1.) };
+            platform::stop_tone();
             Value::Null
         }
         Some("preview-tone") => {
@@ -208,10 +203,7 @@ fn respond(request: Value) -> Value {
             let Some(volume @ 1..=100) = request[2].as_u64() else {
                 return json!({"error":"请先调高提示音音量"});
             };
-            let Some(file) = request[1]
-                .as_str()
-                .and_then(|s| std::ffi::CString::new(s).ok())
-            else {
+            let Some(file) = request[1].as_str().filter(|s| !s.contains('\0')) else {
                 return json!({"error":"提示音文件名无效"});
             };
             let (start, end) = if request[3].is_null() {
@@ -222,15 +214,14 @@ fn respond(request: Value) -> Value {
                     _ => return json!({"error":"请检查裁剪起止时间"}),
                 }
             };
-            let duration =
-                unsafe { preview_custom_tone(file.as_ptr(), volume as f64 / 100., start, end) };
+            let duration = platform::preview_tone(file, volume as f64 / 100., start, end);
             if duration <= 0. {
                 return json!({"error":"无法播放此提示音"});
             }
             json!(duration)
         }
         Some("stop") => {
-            unsafe { stop_effects() };
+            platform::stop_effects();
             Value::Null
         }
         Some("sample") if request[1].is_object() => {
@@ -352,7 +343,7 @@ impl Panel {
             }
             drop(input);
             // The child may quit while a custom sound is playing.
-            unsafe { preview_custom_tone(std::ptr::null(), 0., -1., -1.) };
+            platform::stop_tone();
             let _ = process.wait();
         });
         Ok(())

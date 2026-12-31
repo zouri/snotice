@@ -6,7 +6,9 @@ macOS 菜单栏通知服务。Rust 常驻进程接收 HTTP、MCP、UDP 组播和
 
 ## 构建与启动
 
-需要支持 Rust 2024 的工具链、Xcode 和 macOS SDK。在仓库根目录执行：
+规则校验、模板、通知参数和配置文件写入属于独立的 `snotice-core`。在 macOS、Windows 或 Linux 上可用 Rust 2024 工具链运行 `cargo test --locked -p snotice-core`，不需要 GPUI 或 Xcode。Windows 和 Linux 暂未提供桌面端。
+
+完整应用需要 macOS、Xcode 和 macOS SDK。在仓库根目录执行：
 
 ```sh
 sh package.sh

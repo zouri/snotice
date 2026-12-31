@@ -1,7 +1,7 @@
 use std::{env, process::Command};
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
-        panic!("SNotice currently requires macOS and Xcode");
+        return;
     }
     let swift = format!("{}/overlay.o", env::var("OUT_DIR").unwrap());
     let animations = format!("{}/src/AnimationLibrary.swift", env!("CARGO_MANIFEST_DIR"));

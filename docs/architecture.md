@@ -2,12 +2,19 @@
 
 同一份 snotice 可执行文件承担两个角色。父进程常驻，只有用户打开设置或日志时才启动子进程。
 
+## 平台边界
+
+- Cargo 工作区包含桌面应用 `snotice` 和独立库 `snotice-core`。核心不依赖 GPUI、原生编译脚本或系统事件循环，不允许 unsafe 代码。运行 `cargo test --locked -p snotice-core` 可单独验证。
+- `core/src/hooks.rs` 负责模板、规则校验和效果参数生成；`core/src/notification.rs` 处理通知默认值和参数规范化。快捷键文本解析不涉及 Carbon 键码。
+- `core/src/storage.rs` 优先读取 SNOTICE_CONFIG，否则使用系统配置目录下的 net.zouri.snotice/config.json。写入使用同目录临时文件原子替换。
+- `src/platform` 是桌面端原生调用入口。目前仅提供 macOS 实现；Swift 和 Objective-C 的 Rust FFI、回调和指针所有权集中在 `src/platform/macos`。托盘和窗口操作仍由主线程驱动。
+
 ## 父进程
 
 - src/main.rs 初始化 GPUI 事件循环、菜单栏和服务，不创建常驻设置窗口。src/tray.m 将菜单动作发回 Rust。
-- src/server.rs 在专用线程运行 Tokio 和 Axum，负责访问控制、REST 和 MCP。src/notification.rs 校验请求、合并默认值并通过 C ABI 调用 Swift。
+- src/server.rs 在专用线程运行 Tokio 和 Axum，负责访问控制、REST 和 MCP。通知参数由核心校验，实际投递交给平台层。
 - src/triggers.rs 在父进程按需启动独立的 Tokio 工作线程，管理 IPv4 组播和 MQTT 订阅，不随 HTTP 重启。配置通过 panel.rs 传回父进程；连接状态变化只刷新已经打开的面板。网络触发器和快捷键共用通知校验、通道开关和投递流程。
-- src/hooks.rs 校验自定义触发器、填充模板并投递组合效果。HTTP 使用 POST /api/hooks/{id}；设备消息按服务 ID 和主题匹配。src/triggers/services.rs 管理多组播及多外部 MQTT 服务，同一服务共享连接，修改配置时只重建受影响的工作任务。
+- src/hooks.rs 调用核心渲染规则并并发投递组合效果。HTTP 使用 POST /api/hooks/{id}；设备消息按服务 ID 和主题匹配。src/triggers/services.rs 管理多组播及多外部 MQTT 服务，同一服务共享连接，修改配置时只重建受影响的工作任务。
 - src/hotkeys.rs 管理全局快捷键（type 3），由父进程的 src/tray.m 在主线程通过 Carbon 注册。按键事件使用空参数触发通知，不依赖 HTTP 或设置窗口。保存时先注册新组合，写入成功后才释放旧组合。
 - src/triggers/local.rs 在父进程使用独立运行时承载内置 MQTT Broker，默认关闭，不持久化 MQTT 消息。开启局域网监听需要认证；关闭时销毁运行时和客户连接。服务配置及触发器模板不通过 MCP 公开。
 - src/Overlay.swift 在主线程处理 AppKit 面板、Core Animation、显示器布局和系统通知。每个目标显示器独立建窗，动画结束或屏幕布局改变时清理。

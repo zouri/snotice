@@ -5,14 +5,9 @@ mod server;
 mod triggers;
 use gpui::{prelude::*, *};
 use std::sync::OnceLock;
-unsafe extern "C" {
-    fn install();
-    fn refresh_tray();
-}
-
+mod platform;
 static EVENTS: OnceLock<async_channel::Sender<i32>> = OnceLock::new();
-#[unsafe(no_mangle)]
-pub extern "C" fn command(tag: i32) {
+fn command(tag: i32) {
     if let Some(tx) = EVENTS.get() {
         let _ = tx.try_send(tag);
     }
@@ -22,16 +17,6 @@ mod panel;
 mod prefs;
 mod workspace;
 use workspace::Settings;
-
-#[unsafe(no_mangle)]
-pub extern "C" fn tray_state(tag: i32) -> i32 {
-    let c = prefs::current();
-    match tag {
-        14 => i32::from(c["showNotifications"] == true),
-        15 => i32::from(c["showSound"] == true),
-        _ => 0,
-    }
-}
 
 fn main() {
     Application::new()
@@ -43,7 +28,7 @@ fn main() {
             let startup = if child {
                 panel::connect()
             } else {
-                unsafe { install() }
+                platform::install();
                 server::start()
             };
             if let Err(error) = startup {
@@ -51,7 +36,7 @@ fn main() {
                 std::process::exit(1);
             }
             if !child {
-                unsafe { refresh_tray() }
+                platform::refresh_tray();
             }
             if child {
                 gpui_component::init(cx);
@@ -64,7 +49,7 @@ fn main() {
                 while let Ok(tag) = rx.recv().await {
                     if cx
                         .update(|cx| match tag {
-                            18 if !child => unsafe { refresh_tray() },
+                            18 if !child => platform::refresh_tray(),
                             19 if !child => {
                                 if !panel_process.request_quit() {
                                     cx.quit();
@@ -88,12 +73,13 @@ fn main() {
                                 } else {
                                     "showSound"
                                 };
-                                if let Err(e) =
-                                    prefs::set(key, serde_json::json!(tray_state(tag) == 0))
-                                {
+                                if let Err(e) = prefs::set(
+                                    key,
+                                    serde_json::json!(platform::tray_state(tag) == 0),
+                                ) {
                                     eprintln!("tray: {e}")
                                 } else {
-                                    unsafe { refresh_tray() }
+                                    platform::refresh_tray();
                                     panel_process.refresh_settings()
                                 }
                             }

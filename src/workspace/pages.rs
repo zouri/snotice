@@ -138,7 +138,7 @@ impl Settings {
                     if k != "autoLaunchOnLogin" {
                         return s.save(k, json!(!on));
                     }
-                    let state = unsafe { prefs::login_item(i32::from(!on)) };
+                    let state = crate::platform::login_item(i32::from(!on));
                     prefs::login_status(state);
                     s.cfg = prefs::current();
                     match state {

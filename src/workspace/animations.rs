@@ -1,21 +1,6 @@
 use super::*;
 use crate::hooks::ANIMATIONS;
-use image::{Frame, RgbaImage};
-use std::{
-    ffi::{CString, c_char, c_void},
-    sync::{Arc, Weak},
-};
-
-unsafe extern "C" {
-    fn animation_screen_aspect(cursor: bool) -> f64;
-    fn animation_frames(
-        id: *const c_char,
-        poster: bool,
-        context: *mut c_void,
-        receive: extern "C" fn(*mut c_void, *const u8, usize, usize) -> bool,
-    ) -> f64;
-}
-
+use std::sync::{Arc, Weak};
 pub(super) struct Preview {
     id: Arc<str>,
     poster: bool,
@@ -30,64 +15,16 @@ struct Clip {
     started: Instant,
 }
 
-struct Decoder {
-    owner: Weak<str>,
-    frames: Vec<Frame>,
-}
-
-extern "C" fn receive_frame(
-    context: *mut c_void,
-    pixels: *const u8,
-    width: usize,
-    height: usize,
-) -> bool {
-    // The Swift decoder calls synchronously with a tightly packed BGRA buffer.
-    let decoder = unsafe { &mut *context.cast::<Decoder>() };
-    if decoder.owner.strong_count() == 0 {
-        return false;
-    }
-    let mut data = unsafe { std::slice::from_raw_parts(pixels, width * height * 4) }.to_vec();
-    // GPUI's image shader expects straight alpha rather than Core Graphics' premultiplied colors.
-    for pixel in data.as_chunks_mut::<4>().0 {
-        let alpha = pixel[3] as u16;
-        if (1..255).contains(&alpha) {
-            for channel in &mut pixel[..3] {
-                *channel = ((*channel as u16 * 255 / alpha).min(255)) as u8;
-            }
-        }
-    }
-    let Some(buffer) = RgbaImage::from_raw(width as u32, height as u32, data) else {
-        return false;
-    };
-    decoder.frames.push(Frame::new(buffer));
-    true
-}
-
 pub(super) fn poster(id: &str) -> Option<Arc<RenderImage>> {
     let owner: Arc<str> = id.into();
     load_clip(id, Arc::downgrade(&owner), true).map(|clip| clip.frames)
 }
 
 fn load_clip(id: &str, owner: Weak<str>, poster: bool) -> Option<Clip> {
-    let id = CString::new(id).ok()?;
-    let mut decoder = Decoder {
-        owner,
-        frames: Vec::new(),
-    };
-    let duration = unsafe {
-        animation_frames(
-            id.as_ptr(),
-            poster,
-            (&mut decoder as *mut Decoder).cast(),
-            receive_frame,
-        )
-    };
-    if duration <= 0.0 {
-        return None;
-    }
-    let (width, height) = decoder.frames.first()?.buffer().dimensions();
+    let (frames, duration) = crate::platform::decode_frames(id, owner, poster)?;
+    let (width, height) = frames.first()?.buffer().dimensions();
     Some(Clip {
-        frames: Arc::new(RenderImage::new(decoder.frames)),
+        frames: Arc::new(RenderImage::new(frames)),
         aspect: width as f32 / height as f32,
         duration,
         started: Instant::now(),
@@ -311,7 +248,7 @@ impl Settings {
 
     pub(super) fn position_preview(&self, snap: bool) -> Div {
         let cfg = &self.data["d"]["cfg"];
-        let aspect = unsafe { animation_screen_aspect(self.cfg["display"] == "cursor") } as f32;
+        let aspect = crate::platform::screen_aspect(self.cfg["display"] == "cursor");
         let height = 224_f32.min(440. / aspect);
         let screen = size(px(height * aspect), px(height));
         let stage = div()

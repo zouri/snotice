@@ -5733,9 +5733,20 @@ dependencies = [
  "rumqttc",
  "serde",
  "serde_json",
+ "snotice-core",
  "socket2",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "snotice-core"
+version = "0.1.0"
+dependencies = [
+ "dirs 5.0.1",
+ "rumqttc",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

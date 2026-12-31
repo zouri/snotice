@@ -1,0 +1,32 @@
+name: SNotice
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: cargo +stable test --locked -p snotice-core
+      - run: cargo +stable clippy --locked -p snotice-core --all-targets --no-deps -- -D warnings
+
+  desktop:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: cargo +stable fmt --all --check
+      - run: cargo +stable test --locked -p snotice
+      - run: cargo +stable clippy --locked -p snotice --all-targets --no-deps -- -D warnings
+      - name: Native media and overlay checks
+        run: |
+          for test in tests/*.swift; do
+            swiftc "$PWD"/src/*.swift "$test" -o "$RUNNER_TEMP/snotice-test"
+            "$RUNNER_TEMP/snotice-test"
+          done

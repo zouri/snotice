@@ -1,66 +1,6 @@
 use super::*;
+pub(super) use crate::platform::{media, pick};
 use effects::Track;
-use std::ffi::{CStr, CString, c_char, c_void};
-
-unsafe extern "C" {
-    fn sound_request(message: *const c_char) -> *mut c_char;
-    fn sound_release(reply: *mut c_char);
-    fn sound_import(
-        context: *mut c_void,
-        callback: extern "C" fn(*mut c_void, bool, *const c_char),
-    );
-    fn animation_import(
-        replacement: *const c_char,
-        context: *mut c_void,
-        callback: extern "C" fn(*mut c_void, bool, *const c_char),
-    );
-}
-pub(super) fn pick(
-    tab: MediaTab,
-    replacement: Option<&str>,
-) -> async_channel::Receiver<(bool, String)> {
-    let (tx, rx) = async_channel::bounded::<(bool, String)>(1);
-    let context = Box::into_raw(Box::new(tx)).cast();
-    match tab {
-        MediaTab::Sounds => unsafe { sound_import(context, imported) },
-        MediaTab::Animations => {
-            let file = replacement.map(|s| CString::new(s).unwrap());
-            unsafe {
-                animation_import(
-                    file.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
-                    context,
-                    imported,
-                )
-            }
-        }
-    }
-    rx
-}
-type Import = async_channel::Sender<(bool, String)>;
-extern "C" fn imported(context: *mut c_void, success: bool, value: *const c_char) {
-    // The sheet completes exactly once, including cancellation.
-    let tx = unsafe { Box::from_raw(context.cast::<Import>()) };
-    if !value.is_null() {
-        let message = unsafe { CStr::from_ptr(value) }
-            .to_string_lossy()
-            .into_owned();
-        let _ = tx.try_send((success, message));
-    }
-}
-pub(super) fn media(message: Value) -> std::result::Result<Value, String> {
-    let raw = CString::new(message.to_string()).unwrap();
-    let reply = unsafe { sound_request(raw.as_ptr()) };
-    if reply.is_null() {
-        return Err("无法读取系统资源".into());
-    }
-    let parsed = unsafe { serde_json::from_slice::<Value>(CStr::from_ptr(reply).to_bytes()) };
-    unsafe { sound_release(reply) }
-    let mut result = parsed.map_err(|e| e.to_string())?;
-    if let Some(e) = result["error"].as_str() {
-        return Err(e.into());
-    }
-    Ok(result["value"].take())
-}
 #[derive(Default)]
 pub(super) struct Audio {
     pub library: Value,
