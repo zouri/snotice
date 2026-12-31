@@ -13,6 +13,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
+      - name: Check release validation
+        if: runner.os == 'Linux'
+        run: python3 tests/test_release.py
       - run: cargo test --locked -p snotice-core
       - run: cargo clippy --locked -p snotice-core --all-targets --no-deps -- -D warnings
 
@@ -68,9 +71,27 @@ jobs:
             "$RUNNER_TEMP/snotice-test"
           done
 
+  version:
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && !github.event.deleted &&
+        (startsWith(github.ref, 'refs/tags/v') ||
+         (github.ref_type == 'branch' && contains(github.event.head_commit.message, '[package]'))))
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python3 packaging/release.py --tag "$GITHUB_REF_NAME"
+          else
+            python3 packaging/release.py
+          fi
+
   packages:
-    needs: [core, desktop]
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: [core, desktop, version]
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +99,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       SNOTICE_DIST_DIR: dist/packages
+      SNOTICE_INSTALLER: '1'
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
@@ -89,10 +111,33 @@ jobs:
       - name: Package and verify macOS or Linux
         if: runner.os != 'Windows'
         run: sh package.sh
+      - name: Install, check and remove the Debian package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends ./dist/packages/*.deb
+          cmp target/release/snotice /usr/bin/snotice
+          test "$(/usr/bin/snotice --version)" = "SNotice $(dpkg-query -W -f='${Version}' snotice)"
+          desktop-file-validate /usr/share/applications/net.zouri.snotice.desktop
+          sudo apt-get purge -y snotice
+          test ! -e /usr/bin/snotice
+          test ! -e /usr/share/applications/net.zouri.snotice.desktop
       - name: Package and verify Windows
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./packaging/windows.ps1
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.5.4 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot install Inno Setup' }
+          }
+          ./packaging/windows.ps1
+          $setup = (Get-Item dist/packages/*-setup.exe).FullName
+          $dir = Join-Path $env:RUNNER_TEMP 'SNotice-install'
+          $process = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Installation failed' }
+          $original = Get-FileHash target/x86_64-pc-windows-msvc/release/snotice.exe
+          if ((Get-FileHash "$dir/SNotice.exe").Hash -ne $original.Hash) { throw 'Installed binary mismatch' }
+          $process = Start-Process "$dir/unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or (Test-Path "$dir/SNotice.exe")) { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: SNotice-${{ runner.os }}-${{ runner.arch }}
@@ -100,5 +145,55 @@ jobs:
           compression-level: 0
           path: |
             dist/packages/*.zip
+            dist/packages/*.dmg
+            dist/packages/*-setup.exe
             dist/packages/*.deb
             dist/packages/*.sha256
+
+  verify:
+    needs: packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: SNotice-*
+          path: packages
+      - run: python3 packaging/release.py --collect packages release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release
+          path: release/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: release-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-release
+          path: release
+      - name: Publish verified assets without replacing an existing release
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          tag="$GITHUB_REF_NAME"
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::Release $tag already exists"
+            exit 1
+          fi
+          gh release create "$tag" --verify-tag --title "SNotice $tag" --generate-notes \
+            --notes "macOS 13+ (Apple Silicon): DMG or ZIP, ad-hoc signed, not notarized. Windows x64: unsigned installer or portable ZIP. Ubuntu 24.04 amd64: DEB. Verify downloads with SHA256SUMS." \
+            ./*

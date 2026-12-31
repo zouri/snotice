@@ -62,7 +62,11 @@ Windows 需要 PowerShell 7 和带有 `fxc.exe` 的 Windows SDK。便携包解�
 
 打包脚本解包后运行 `--version`，不启动服务。每个归档附带同名 `.sha256` 文件。在产物目录中，macOS 可用 `shasum -a 256 -c SNotice.zip.sha256`，Linux 可用 `sha256sum -c 文件名.deb.sha256`，Windows 可用 `Get-FileHash` 对照校验。校验值用于检查文件完整性，不代表发行者签名。
 
-手动运行 GitHub Actions 的 SNotice 工作流或推送 `v*` 标签时，三平台测试通过后会生成并上传构建产物，不会自动发布 Release。
+## 自动发布
+
+将根目录 `Cargo.toml` 的应用版本设为 `X.Y.Z`，同步并提交 `Cargo.lock` 和待发布代码。推送对应的 `vX.Y.Z` 标签后，GitHub Actions 会在三端测试、打包和校验通过后，自动发布到 [GitHub Releases](https://github.com/zouri/snotice/releases)。
+
+发布附件包括 macOS Apple Silicon 的 DMG 和 ZIP、Windows x64 的安装程序和便携 ZIP、Ubuntu 24.04 amd64 的 DEB，以及每个文件的 SHA-256 和汇总清单 `SHA256SUMS`。手动运行 SNotice 工作流只预演打包，不发布。详见[发布与故障处理](docs/release.md)。
 
 ## 接口
 

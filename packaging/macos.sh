@@ -27,7 +27,19 @@ verified="$stage/verify/SNotice.app"
 codesign --verify --strict "$verified"
 check_version "$verified/Contents/MacOS/snotice"
 diff -r "$resources" "$verified/Contents/Resources"
-(cd "$stage" && shasum -a 256 SNotice.zip > SNotice.zip.sha256)
+archive=SNotice.zip
+if [ "${SNOTICE_INSTALLER:-0}" = 1 ]; then
+    base="SNotice-$version-macos-$(uname -m)"
+    archive="$base.zip"
+    mv "$stage/SNotice.zip" "$stage/$archive"
+    mkdir "$stage/image"
+    ditto "$verified" "$stage/image/SNotice.app"
+    ln -s /Applications "$stage/image/Applications"
+    hdiutil create -quiet -volname SNotice -srcfolder "$stage/image" -format UDZO "$stage/$base.dmg"
+    hdiutil verify "$stage/$base.dmg"
+    (cd "$stage" && shasum -a 256 "$base.dmg" > "$base.dmg.sha256")
+fi
+(cd "$stage" && shasum -a 256 "$archive" > "$archive.sha256")
 
 # Publish only after checking the archive; never merge stale bundle resources.
 if [ -e "$dist/SNotice.app" ]; then
@@ -37,5 +49,9 @@ if ! mv "$app" "$dist/SNotice.app"; then
     if [ -d "$stage/previous.app" ]; then mv "$stage/previous.app" "$dist/SNotice.app"; fi
     exit 1
 fi
-mv "$stage/SNotice.zip" "$stage/SNotice.zip.sha256" "$dist/"
-echo "$dist/SNotice.zip"
+mv "$stage/$archive" "$stage/$archive.sha256" "$dist/"
+echo "$dist/$archive"
+if [ "${SNOTICE_INSTALLER:-0}" = 1 ]; then
+    mv "$stage/$base.dmg" "$stage/$base.dmg.sha256" "$dist/"
+    echo "$dist/$base.dmg"
+fi
