@@ -1,9 +1,10 @@
 use super::{Catalog, root, sound_name};
 use rodio::{Decoder, OutputStreamBuilder, Sink, Source, source::SeekError};
+use snotice_core::tones::{Builtin, Tone};
 use std::{
     fs::File,
     io::BufReader,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -138,56 +139,85 @@ pub fn tone_position(seconds: f64) -> f64 {
     sink.get_pos().as_secs_f64()
 }
 
-pub fn play(
-    id: &str,
-    volume: f64,
-    preview: bool,
-    selection: Option<[f64; 2]>,
-) -> Result<f64, String> {
-    let (kind, file) = id.split_once(':').ok_or("提示音无效")?;
-    let dir = match kind {
-        "system" => crate::platform::system_sounds()?,
-        "custom" => root("Sounds")?,
-        _ => return Err("提示音无效".into()),
-    };
-    let path = dir.join(file);
-    if !sound_name(file) || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return Err("提示音不存在".into());
-    }
-    let channel = if preview { &PREVIEW } else { &NOTICE };
-    let mut active = channel.lock().unwrap();
-    let duration = duration(&path)?;
-    let range = match selection {
-        Some(times) => times,
-        None if kind == "custom" => {
-            Catalog::playback(&dir, file, duration)?.unwrap_or([0., duration])
-        }
-        None => [0., duration],
-    };
-    let clip = Clip::new(open(&path)?, range, duration)?;
-    let length = clip.length.as_secs_f64();
-    let (tx, rx) = std::sync::mpsc::sync_channel(0);
-    // Keep the device stream on its owning thread. Only one sink per channel.
-    std::thread::spawn(move || {
-        let Ok(mut stream) = OutputStreamBuilder::open_default_stream() else {
-            return;
+pub enum ResolvedTone {
+    Builtin(Builtin),
+    File { path: PathBuf, custom: bool },
+}
+
+impl ResolvedTone {
+    pub fn resolve(id: &str) -> Result<Self, String> {
+        let (dir, file, custom) = match Tone::parse(id)? {
+            Tone::Builtin(tone) => return Ok(Self::Builtin(tone)),
+            Tone::Custom(file) => (root("Sounds")?, file, true),
+            Tone::System(file) => (crate::platform::system_sounds()?, file, false),
         };
-        stream.log_on_drop(false);
-        let sink = Sink::connect_new(stream.mixer());
-        sink.pause();
-        sink.set_volume(volume.clamp(0., 1.) as f32);
-        sink.append(clip);
-        let sink = Arc::new(sink);
-        if tx.send(sink.clone()).is_ok() {
-            sink.sleep_until_end();
+        let path = dir.join(file);
+        if !sound_name(file) || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            let kind = if custom { "自定义" } else { "系统" };
+            return Err(format!("{kind}提示音不存在：{file}"));
         }
-    });
-    let sink = rx
-        .recv_timeout(Duration::from_secs(5))
-        .map_err(|_| "无法打开音频设备")?;
-    if let Some(old) = active.replace(sink.clone()) {
-        old.stop();
+        Ok(Self::File { path, custom })
     }
-    sink.play();
-    Ok(length)
+
+    pub fn play(
+        self,
+        volume: f64,
+        preview: bool,
+        selection: Option<[f64; 2]>,
+    ) -> Result<f64, String> {
+        let channel = if preview { &PREVIEW } else { &NOTICE };
+        let mut active = channel.lock().unwrap();
+        let clip: Box<dyn Source<Item = f32> + Send> = match self {
+            Self::Builtin(tone) => {
+                if selection.is_some() {
+                    return Err("内置提示音不支持裁剪".into());
+                }
+                Box::new(super::builtin::source(tone))
+            }
+            Self::File { path, custom } => {
+                let duration = duration(&path)?;
+                let range = match selection {
+                    Some(times) => times,
+                    None if custom => {
+                        let dir = path.parent().ok_or("提示音路径无效")?;
+                        let file = path
+                            .file_name()
+                            .and_then(|v| v.to_str())
+                            .ok_or("提示音文件名无效")?;
+                        Catalog::playback(dir, file, duration)?.unwrap_or([0., duration])
+                    }
+                    None => [0., duration],
+                };
+                Box::new(Clip::new(open(&path)?, range, duration)?)
+            }
+        };
+        let length = clip
+            .total_duration()
+            .ok_or("无法读取音频时长")?
+            .as_secs_f64();
+        let (tx, rx) = std::sync::mpsc::sync_channel(0);
+        // Keep the device stream on its owning thread. Only one sink per channel.
+        std::thread::spawn(move || {
+            let Ok(mut stream) = OutputStreamBuilder::open_default_stream() else {
+                return;
+            };
+            stream.log_on_drop(false);
+            let sink = Sink::connect_new(stream.mixer());
+            sink.pause();
+            sink.set_volume(volume.clamp(0., 1.) as f32);
+            sink.append(clip);
+            let sink = Arc::new(sink);
+            if tx.send(sink.clone()).is_ok() {
+                sink.sleep_until_end();
+            }
+        });
+        let sink = rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "无法打开音频设备")?;
+        if let Some(old) = active.replace(sink.clone()) {
+            old.stop();
+        }
+        sink.play();
+        Ok(length)
+    }
 }

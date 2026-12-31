@@ -211,25 +211,12 @@ pub fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec
             }
             4 => {
                 if channel_enabled(effect, config) {
-                    let tone = match cfg["tone"].as_str() {
-                        Some(id) => {
-                            let (_, file) = id
-                                .split_once(':')
-                                .filter(|(kind, file)| {
-                                    matches!(*kind, "system" | "custom")
-                                        && !file.is_empty()
-                                        && !file.starts_with('.')
-                                        && !file.contains(['/', '\0'])
-                                })
-                                .ok_or("提示音文件名无效")?;
-                            if file.len() > 1024 {
-                                return Err("提示音文件名过长".into());
-                            }
-                            Some(id)
-                        }
-                        None if cfg["tone"].is_null() => None,
-                        None => return Err("提示音文件名无效".into()),
+                    let tone = if cfg["tone"].is_null() {
+                        crate::tones::DEFAULT_TONE
+                    } else {
+                        cfg["tone"].as_str().ok_or("提示音无效")?
                     };
+                    crate::tones::Tone::parse(tone)?;
                     results.push(
                         json!({"category":"sound","title":title,"message":"","showSound":true,
                         "soundVolume":cfg["volume"].as_f64().unwrap_or(20.)/100.,
@@ -603,7 +590,15 @@ mod tests {
         r["fx"] = json!([4]);
         r["cfg"]["volume"] = json!(35);
         let config = notification::config(0);
-        for tone in ["system:Basso.aiff", "custom:完成 2.wav"] {
+        let out = render(&r, None, &config).unwrap();
+        assert_eq!(out[0]["soundName"], crate::tones::DEFAULT_TONE);
+        for tone in [
+            "system:Basso.aiff",
+            "custom:完成 2.wav",
+            "builtin:chime",
+            "builtin:drop",
+            "builtin:rise",
+        ] {
             r["cfg"]["tone"] = json!(tone);
             validate(&json!([r])).unwrap();
             let out = render(&r, None, &config).unwrap();
@@ -615,6 +610,8 @@ mod tests {
         for invalid in [
             "custom:",
             "custom:../file.wav",
+            r"system:..\file.wav",
+            "builtin:unknown",
             "system:/tmp/sound",
             "file:name",
         ] {

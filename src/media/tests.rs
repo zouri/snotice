@@ -110,9 +110,8 @@ fn migrates_attributes_once_and_respects_reset() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn decodes_default_system_aiff_without_opening_device() {
-    let file = platform::DEFAULT_TONE.strip_prefix("system:").unwrap();
-    let path = platform::system_sounds().unwrap().join(file);
+fn decodes_system_aiff_without_opening_device() {
+    let path = platform::system_sounds().unwrap().join("Glass.aiff");
     assert!(audio::duration(&path).unwrap() > 0.);
     assert!(audio::waveform(&path).unwrap().iter().any(|v| *v > 0.));
 }

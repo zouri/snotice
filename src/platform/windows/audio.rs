@@ -3,7 +3,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::UI::{Controls::Dialogs::*, Input::KeyboardAndMouse::GetActiveWindow};
 
-pub const DEFAULT_TONE: &str = "system:Windows Notify System Generic.wav";
 pub fn system_sounds() -> Result<PathBuf, String> {
     Ok(PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到系统目录")?).join("Media"))
 }

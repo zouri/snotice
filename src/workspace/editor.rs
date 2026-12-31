@@ -70,7 +70,7 @@ fn normalize(d: &mut Value, cfg: &Value) {
         "inkOpacity":(cfg["barrageOpacity"].as_f64().unwrap_or(1.)*100.).round() as u64,
         "barrageBackground":"#10212e","backgroundOpacity":93,"size":32,"lane":22,"line":"",
         "barrageTime":6,"scrollSpeed":100,
-        "tone":crate::platform::DEFAULT_TONE,"volume":20,"animation":crate::hooks::ANIMATIONS[0].0,
+        "tone":snotice_core::tones::DEFAULT_TONE,"volume":20,"animation":crate::hooks::ANIMATIONS[0].0,
         "animationPosition":crate::hooks::ANIMATION_POSITIONS[0].0,
         "animationX":50,"animationY":50,"animationSnap":true,
         "animationSize":crate::hooks::DEFAULT_ANIMATION_SIZE,
@@ -1485,7 +1485,7 @@ mod tests {
         assert_eq!(d["cfg"]["scrollSpeed"], 100);
         assert_eq!(d["cfg"]["barrageTime"], 6);
         assert_eq!(d["cfg"]["edgeSpeed"], 100);
-        assert_eq!(d["cfg"]["tone"], crate::platform::DEFAULT_TONE);
+        assert_eq!(d["cfg"]["tone"], snotice_core::tones::DEFAULT_TONE);
         assert_eq!(sample(&d)[1], "替代");
     }
 }

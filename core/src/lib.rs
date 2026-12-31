@@ -4,6 +4,7 @@ pub mod effects;
 pub mod hooks;
 pub mod notification;
 pub mod storage;
+pub mod tones;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Shortcut {

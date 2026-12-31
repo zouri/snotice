@@ -214,12 +214,13 @@ fn respond(request: Value) -> Value {
                     _ => return json!({"error":"请检查裁剪起止时间"}),
                 }
             };
-            match crate::media::play(
-                file,
-                volume as f64 / 100.,
-                true,
-                (start >= 0.).then_some([start, end]),
-            ) {
+            match crate::media::ResolvedTone::resolve(file).and_then(|tone| {
+                tone.play(
+                    volume as f64 / 100.,
+                    true,
+                    (start >= 0.).then_some([start, end]),
+                )
+            }) {
                 Ok(duration) => json!(duration),
                 Err(e) => json!({"error":e}),
             }

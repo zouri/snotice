@@ -7,7 +7,7 @@
 - Cargo 工作区包含桌面应用 `snotice` 和独立库 `snotice-core`。核心不依赖 GPUI、原生编译脚本或系统事件循环，不允许 unsafe 代码。运行 `cargo test --locked -p snotice-core` 可单独验证。
 - `core/src/hooks.rs` 负责模板、规则校验和效果参数生成；`core/src/notification.rs` 处理通知默认值和参数规范化。快捷键文本解析不涉及 Carbon 键码。
 - `core/src/storage.rs` 优先读取 SNOTICE_CONFIG，否则使用系统配置目录下的 net.zouri.snotice/config.json。写入使用同目录临时文件原子替换。
-- `src/platform/mod.rs` 识别桌面会话，`core/src/desktop.rs` 定义能力及效果投递目标。编辑器、HTTP 状态和 MCP 工具描述共用这些能力。触发器与预览先按用户通道开关生成消息，再为整组消息构造 `Delivery`，全部通过后才并发投递。预检不保证运行时权限、设备或素材可用。
+- `src/platform/mod.rs` 识别桌面会话，`core/src/desktop.rs` 定义能力及效果投递目标。编辑器、HTTP 状态和 MCP 工具描述共用这些能力。触发器与预览先按用户通道开关生成消息，再为整组消息构造 `Delivery`，全部通过后才并发投递。文件型提示音在预检时检查文件是否存在，缺失时返回 422。预检不保证解码、设备和运行时权限可用。
 - `src/platform` 是桌面端原生调用入口。macOS 的 AppKit 绑定、Carbon 快捷键和 Swift 桥接代码集中在 `src/platform/macos`。托盘和窗口操作仍由主线程驱动。
 - Windows 父进程在 GPUI 主线程创建隐藏的 Win32 窗口，复用消息循环处理托盘、Explorer 重启和全局快捷键。IPC 线程把注册请求同步交给窗口线程。设置子进程使用同一可执行文件和管道，不创建托盘或监听端口。
 - Windows 使用 Shell_NotifyIconW 提交通知，提交成功不保证系统显示。
@@ -17,6 +17,7 @@
 ## 素材与播放
 
 - `src/media` 统一实现导入、同名去重、素材索引、波形和非破坏性裁剪。原生文件选择器只返回音频路径。文件名是稳定 ID；设置子进程原子写入各目录的 `.snotice.json`，父进程只读。macOS 旧扩展属性仅在尚无对应记录时使用。
+- `core/src/tones.rs` 统一解析 `builtin:`、`system:` 和 `custom:` 提示音 ID。`src/media/builtin.rs` 按需生成并缓存三段单声道 PCM；每次播放使用独立的读取位置。内置提示音不参与文件裁剪和重命名。
 - 父进程的 `src/notification.rs` 将独立提示音交给 Rust 播放，系统通知自身的提示声仍由平台控制。预览和正式触发各有一个播放通道，rodio 输出流在所属线程存活至播放结束。进度和跳转相对裁剪起点。波形在设置子进程后台逐帧取各声道绝对值峰值，最多保留 16384 个采样点。
 - Windows 和 Linux X11 内置动画由 `assets/effects/encode-webp.sh` 离线转码，嵌入可执行文件。`src/effects/movie.rs` 在后台顺序解码，用容量为两帧的队列限制预读，主线程按播放时钟更新纹理。macOS 使用原始 MOV。`tests/AnimationMedia.swift` 检查四个内置 MOV 的缩略图既有透明像素也有可见像素。开发机 FFmpeg 9.0.2 的 `alphaextract,signalstats` 在四个文件第 1 秒均测得 0 至 255 的 Alpha，FFmpeg 不是运行时依赖；Windows 渲染仍需另行验证。
 

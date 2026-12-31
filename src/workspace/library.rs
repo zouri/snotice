@@ -176,8 +176,12 @@ impl Settings {
             return page
                 .child(h3("自定义提示音"))
                 .child(group().child(self.sound_manager()))
-                .child(h3("系统提示音"))
-                .child(group().child(self.system_sounds()));
+                .child(h3("内置提示音"))
+                .child(group().child(self.builtin_sounds()))
+                .when(!arr(&self.audio.library["system"]).is_empty(), |page| {
+                    page.child(h3("系统提示音"))
+                        .child(group().child(self.system_sounds()))
+                });
         }
         let mut custom = group();
         let files = arr(&self.animations["custom"]);

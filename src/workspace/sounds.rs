@@ -1,6 +1,7 @@
 use super::*;
 pub(super) use crate::{media::media, platform::pick};
 use effects::Track;
+use snotice_core::tones::{Builtin, DEFAULT_TONE};
 #[derive(Default)]
 pub(super) struct Audio {
     pub library: Value,
@@ -111,7 +112,10 @@ impl Settings {
         let u = &self.ui;
         let lib = &self.audio.library;
         let selected = strv(&self.data["d"]["cfg"]["tone"]);
-        let mut choices = vec![];
+        let mut choices: Vec<_> = Builtin::ALL
+            .into_iter()
+            .map(|b| (b.id().to_owned(), format!("内置 · {}", b.name())))
+            .collect();
         for kind in ["system", "custom"] {
             for f in arr(&lib[kind]).iter().map(strv) {
                 let name = if kind == "custom" {
@@ -209,7 +213,7 @@ impl Settings {
             move |s, _, _| {
                 media(json!(["delete", f]))?;
                 if s.data["d"]["cfg"]["tone"] == tone {
-                    s.data["d"]["cfg"]["tone"] = json!(crate::platform::DEFAULT_TONE)
+                    s.data["d"]["cfg"]["tone"] = json!(DEFAULT_TONE)
                 }
                 s.refresh_library()
             },
@@ -339,12 +343,25 @@ impl Settings {
         }
         root
     }
+    pub(super) fn builtin_sounds(&self) -> Div {
+        self.sound_rows(
+            Builtin::ALL
+                .into_iter()
+                .map(|tone| (tone.id().to_owned(), tone.name())),
+        )
+    }
     pub(super) fn system_sounds(&self) -> Div {
+        self.sound_rows(
+            arr(&self.audio.library["system"])
+                .iter()
+                .map(strv)
+                .map(|f| (format!("system:{f}"), f.rsplit_once('.').map_or(f, |v| v.0))),
+        )
+    }
+    fn sound_rows<'a>(&self, sounds: impl Iterator<Item = (String, &'a str)>) -> Div {
         let mut list = col().gap_2();
-        for f in arr(&self.audio.library["system"]).iter().map(strv) {
-            let id = format!("system:{f}");
+        for (id, name) in sounds {
             let playing = self.audio.playing == id;
-            let name = f.rsplit_once('.').map_or(f, |v| v.0);
             list = list.child(
                 row()
                     .child(

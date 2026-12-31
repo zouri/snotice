@@ -38,7 +38,6 @@ mod native {
 }
 
 pub const SHOW_ON_CREATE: bool = false;
-pub const DEFAULT_TONE: &str = "system:Glass.aiff";
 pub const NATIVE_APPEARANCE: Option<fn(i32)> = Some(panel_appearance);
 pub fn login_item(change: i32) -> i32 {
     unsafe { native::login_item(change) }

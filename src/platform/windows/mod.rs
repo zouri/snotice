@@ -3,7 +3,7 @@ pub use overlay::{cursor_display, hide_overlay, show_overlay};
 mod audio;
 mod tray;
 pub use crate::media::stop_all as stop_effects;
-pub use audio::{DEFAULT_TONE, native_media, pick, reveal, system_sounds};
+pub use audio::{native_media, pick, reveal, system_sounds};
 use snotice_core::Shortcut;
 pub use tray::{install, refresh_tray, send, set_hotkey};
 use windows_registry::CURRENT_USER;

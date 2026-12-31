@@ -1,8 +1,9 @@
 //! Shared sound library. The settings process edits metadata; the resident process reads it.
 mod audio;
+mod builtin;
 mod metadata;
 use crate::platform;
-pub use audio::{play, stop_all, stop_tone, tone_position};
+pub use audio::{ResolvedTone, stop_all, stop_tone, tone_position};
 use metadata::Catalog;
 use serde_json::{Value, json};
 use std::{

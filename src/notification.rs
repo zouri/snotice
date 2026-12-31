@@ -2,33 +2,46 @@ use serde_json::Value;
 use snotice_core::desktop::{Desktop, Route};
 pub use snotice_core::notification::*;
 
-pub struct Delivery {
-    route: Route,
-    payload: Value,
+pub enum Delivery {
+    Native(Value),
+    Overlay(Value),
+    Audio {
+        tone: crate::media::ResolvedTone,
+        volume: f64,
+        preview: bool,
+    },
 }
 impl Delivery {
-    pub fn prepare(desktop: Desktop, payload: Value) -> Result<Self, &'static str> {
-        Ok(Self {
-            route: desktop.route(&payload)?,
-            payload,
-        })
+    pub fn prepare(desktop: Desktop, payload: Value) -> Result<Self, (u16, String)> {
+        match desktop.route(&payload).map_err(|e| (501, e.to_owned()))? {
+            Route::Native => Ok(Self::Native(payload)),
+            Route::Overlay => Ok(Self::Overlay(payload)),
+            Route::Audio => {
+                let id = payload["soundName"]
+                    .as_str()
+                    .unwrap_or(snotice_core::tones::DEFAULT_TONE);
+                let tone = crate::media::ResolvedTone::resolve(id).map_err(|e| (422, e))?;
+                Ok(Self::Audio {
+                    tone,
+                    volume: payload["soundVolume"].as_f64().unwrap_or(0.2),
+                    preview: payload["soundPreview"] == true,
+                })
+            }
+        }
     }
     pub async fn send(self) -> i32 {
-        let payload = self.payload;
-        match self.route {
-            Route::Native => return crate::platform::send(payload).await,
-            Route::Overlay => return crate::effects::send(payload).await,
-            Route::Audio => {}
+        match self {
+            Self::Native(payload) => crate::platform::send(payload).await,
+            Self::Overlay(payload) => crate::effects::send(payload).await,
+            Self::Audio {
+                tone,
+                volume,
+                preview,
+            } => tokio::task::spawn_blocking(move || {
+                tone.play(volume, preview, None).map_or(500, |_| 200)
+            })
+            .await
+            .unwrap_or(500),
         }
-        tokio::task::spawn_blocking(move || {
-            let name = payload["soundName"]
-                .as_str()
-                .unwrap_or(crate::platform::DEFAULT_TONE);
-            let volume = payload["soundVolume"].as_f64().unwrap_or(0.2);
-            crate::media::play(name, volume, payload["soundPreview"] == true, None)
-                .map_or(500, |_| 200)
-        })
-        .await
-        .unwrap_or(500)
     }
 }

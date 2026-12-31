@@ -18,7 +18,6 @@ pub use x11::{
 pub const SHOW_ON_CREATE: bool = true;
 pub const NATIVE_APPEARANCE: Option<fn(i32)> = None;
 pub const DEFAULT_SHORTCUT: &str = "⌃⌥N";
-pub const DEFAULT_TONE: &str = "system:message.oga";
 pub const MONOSPACE: &str = "DejaVu Sans Mono";
 pub const COPY_REQUEST: &str = "复制 cURL";
 

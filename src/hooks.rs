@@ -3,8 +3,10 @@ use serde_json::{Value, json};
 pub use snotice_core::hooks::*;
 use tokio::sync::Semaphore;
 
-fn prepare(payloads: Vec<Value>) -> Result<Vec<Delivery>, &'static str> {
-    let desktop = crate::platform::desktop();
+fn prepare(
+    desktop: crate::platform::Desktop,
+    payloads: Vec<Value>,
+) -> Result<Vec<Delivery>, (u16, String)> {
     payloads
         .into_iter()
         .map(|payload| Delivery::prepare(desktop, payload))
@@ -26,12 +28,27 @@ pub async fn fire(
         Ok(p) => p,
         Err(e) => return fail(400, &e),
     };
-    let deliveries = match prepare(payloads) {
-        Ok(d) => d,
-        Err(reason) => return fail(501, reason),
-    };
     let Ok(_permit) = pending.try_acquire() else {
         return fail(503, "待处理通知过多");
+    };
+    // File-backed tones may live on a slow or network-mounted data directory.
+    let desktop = crate::platform::desktop();
+    let prepared = if payloads.iter().any(|p| {
+        p["category"] == "sound"
+            && p["soundName"]
+                .as_str()
+                .is_some_and(|id| !id.starts_with("builtin:"))
+    }) {
+        match tokio::task::spawn_blocking(move || prepare(desktop, payloads)).await {
+            Ok(result) => result,
+            Err(_) => return fail(500, "提示音检查失败"),
+        }
+    } else {
+        prepare(desktop, payloads)
+    };
+    let deliveries = match prepared {
+        Ok(d) => d,
+        Err((code, reason)) => return fail(code, &reason),
     };
     let code = send_all(deliveries).await;
     if code != 200 {
@@ -70,7 +87,7 @@ pub fn sample(mut rule: Value) -> Result<(), String> {
     if payloads.is_empty() {
         return Err("通知通道已关闭".into());
     }
-    let deliveries = prepare(payloads)?;
+    let deliveries = prepare(crate::platform::desktop(), payloads).map_err(|(_, reason)| reason)?;
     let permit = crate::triggers::PENDING
         .try_acquire()
         .map_err(|_| "待处理通知过多")?;
@@ -79,4 +96,38 @@ pub fn sample(mut rule: Value) -> Result<(), String> {
         send_all(deliveries).await;
     });
     Ok(())
+}
+
+#[test]
+fn missing_tone_rejects_the_batch_unless_sound_is_disabled() {
+    use crate::platform::Desktop;
+    let missing = format!("custom:{}.wav", uuid::Uuid::new_v4());
+    let mut rule =
+        json!({"name":"test","fields":[],"body":"hello","fx":[0,4],"cfg":{"tone":missing}});
+    let mut config = crate::notification::config(0);
+    for desktop in [
+        Desktop::MacOS,
+        Desktop::Windows,
+        Desktop::X11,
+        Desktop::Wayland,
+    ] {
+        rule["cfg"]["tone"] = json!(missing);
+        config["showSound"] = json!(true);
+        let batch = render(&rule, None, &config).unwrap();
+        let Err((code, error)) = prepare(desktop, batch) else {
+            panic!("missing file accepted")
+        };
+        assert_eq!(code, 422);
+        assert!(error.contains(missing.strip_prefix("custom:").unwrap()));
+        config["showSound"] = json!(false);
+        let batch = prepare(desktop, render(&rule, None, &config).unwrap()).unwrap();
+        assert!(matches!(batch.as_slice(), [Delivery::Native(_)]));
+        config["showSound"] = json!(true);
+        rule["cfg"]["tone"] = json!("builtin:rise");
+        let batch = prepare(desktop, render(&rule, None, &config).unwrap()).unwrap();
+        assert!(matches!(
+            batch.as_slice(),
+            [Delivery::Native(_), Delivery::Audio { .. }]
+        ));
+    }
 }
