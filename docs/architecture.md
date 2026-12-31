@@ -5,7 +5,7 @@
 ## 平台边界
 
 - Cargo 工作区包含桌面应用 `snotice` 和独立库 `snotice-core`。核心不依赖 GPUI、原生编译脚本或系统事件循环，不允许 unsafe 代码。运行 `cargo test --locked -p snotice-core` 可单独验证。
-- `core/src/hooks.rs` 负责模板、规则校验和效果参数生成；`core/src/notification.rs` 处理通知默认值和参数规范化。快捷键文本解析不涉及 Carbon 键码。
+- `core/src/hooks.rs` 负责模板、规则校验和效果参数生成；`core/src/notification.rs` 处理通知默认值和参数规范化。`core/src/shortcut.rs` 将录入、配置文本和旧版符号解析为同一个 `Shortcut`，用于重复检测和按桌面显示。平台模块仅将其映射到本地注册所需的键码。
 - `core/src/storage.rs` 优先读取 SNOTICE_CONFIG，否则使用系统配置目录下的 net.zouri.snotice/config.json。写入使用同目录临时文件原子替换。
 - `src/platform/mod.rs` 识别桌面会话，`core/src/desktop.rs` 定义能力及效果投递目标。编辑器、HTTP 状态和 MCP 工具描述共用这些能力。触发器与预览先按用户通道开关生成消息，再为整组消息构造 `Delivery`，全部通过后才并发投递。文件型提示音在预检时检查文件是否存在，缺失时返回 422。预检不保证解码、设备和运行时权限可用。
 - `src/platform` 是桌面端原生调用入口。macOS 的 AppKit 绑定、Carbon 快捷键和 Swift 桥接代码集中在 `src/platform/macos`。托盘和窗口操作仍由主线程驱动。
@@ -27,7 +27,7 @@
 - src/server.rs 在专用线程运行 Tokio 和 Axum，负责访问控制、REST 和 MCP。通知参数由核心校验，实际投递交给平台层。
 - src/triggers.rs 在父进程按需启动独立的 Tokio 工作线程，管理 IPv4 组播和 MQTT 订阅，不随 HTTP 重启。配置通过 panel.rs 传回父进程；连接状态变化只刷新已经打开的面板。网络触发器和快捷键共用通知校验、通道开关和投递流程。
 - src/hooks.rs 调用核心渲染规则并并发投递组合效果。HTTP 使用 POST /api/hooks/{id}；设备消息按服务 ID 和主题匹配。src/triggers/services.rs 管理多组播及多外部 MQTT 服务，同一服务共享连接，修改配置时只重建受影响的工作任务。
-- src/hotkeys.rs 管理全局快捷键（type 3），由父进程的 `src/platform/macos/hotkeys.rs` 在主线程通过 Carbon 注册。按键事件使用空参数触发通知，不依赖 HTTP 或设置窗口。保存时先注册新组合，写入成功后才释放旧组合。
+- src/hotkeys.rs 管理全局快捷键（type 3），由父进程分别通过 macOS Carbon、Windows RegisterHotKey 或 X11 GrabKey 注册。按键事件使用空参数触发通知，不依赖 HTTP 或设置窗口。按平台键码计算变更，仅修改文本写法不会重新注册。保存时先注册新组合，写入成功后才释放旧组合；发生冲突或写入失败时撤销本次新增的注册。
 - src/triggers/local.rs 在父进程使用独立运行时承载内置 MQTT Broker，默认关闭，不持久化 MQTT 消息。开启局域网监听需要认证；关闭时销毁运行时和客户连接。服务配置及触发器模板不通过 MCP 公开。
 - `core/src/effects.rs` 计算时序，`src/effects` 在父进程 GPUI 主线程按显示器管理透明窗口，绘制闪光、边缘灯效、弹幕及 Windows 和 Linux X11 内置动画。同类替换，异类叠加。屏幕布局改变或停止时清空效果；空闲窗口在 macOS 关闭，在 Windows 和 X11 缩小并隐藏以保留事件循环。
 - `src/platform/macos/Overlay.swift` 处理 macOS 登录项、系统通知和透明视频面板。

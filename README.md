@@ -101,7 +101,9 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 
 「导入透明视频」接受带 Alpha 通道的 MOV（例如 HEVC Alpha 或 ProRes 4444），最长 30 秒、最大 200 MB、宽高各不超过 4096 像素。文件复制到 `~/Library/Application Support/net.zouri.snotice/Effects/`，可在其他触发器中复用。
 
-快捷键使用一个字母或数字，搭配 Control、Option、Command 中的至少一个，可加 Shift。例如 `⌥⌘N`。通知内容固定，不需要输入参数。关闭设置窗口后仍可在其他应用中触发，停用或删除该触发器会释放组合键。
+全局快捷键使用一个英文字母或数字，搭配 Ctrl、Alt、Meta 中的至少一个，可加 Shift。新录入的组合键按 `Ctrl+Alt+Shift+Meta` 的顺序保存修饰键。例如 `Alt+Meta+N` 在 macOS 上显示为 `⌥⌘N`，Windows 上为 `Alt+Win+N`，Linux X11 上为 `Alt+Super+N`。原有符号格式仍可读取，不会因打开设置而改写。
+
+手动编辑配置时，文本格式不区分大小写和修饰键顺序，允许使用 Control、Option、Command、Cmd、Win、Super 等名称。同一组合键不能被两个已启用的触发器占用。关闭设置窗口不影响已注册的快捷键，停用或删除触发器会释放组合键。原生 Wayland 暂不注册全局快捷键。
 
 网络触发器可定义文本、数字或布尔字段、示例值和可选默认值，用 `{字段名}` 组合通知内容。保存后在详情页复制地址和示例。
 

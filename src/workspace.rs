@@ -492,21 +492,13 @@ impl Settings {
         } else if self.recording {
             if k.key == "escape" || k.key == "tab" {
                 self.recording = false
-            } else if (m.platform || m.alt || m.control)
-                && k.key.len() == 1
-                && k.key.as_bytes()[0].is_ascii_alphanumeric()
+            } else if let Some(shortcut) =
+                snotice_core::Shortcut::new([m.control, m.alt, m.shift, m.platform], &k.key)
             {
-                self.data["d"]["shortcut"] = json!(format!(
-                    "{}{}{}{}{}",
-                    if m.control { "⌃" } else { "" },
-                    if m.alt { "⌥" } else { "" },
-                    if m.shift { "⇧" } else { "" },
-                    if m.platform { "⌘" } else { "" },
-                    k.key.to_uppercase()
-                ));
+                self.data["d"]["shortcut"] = json!(shortcut.to_string());
                 self.recording = false;
             } else {
-                self.note("请按住 Control、Option 或 Command 中的至少一个，再按字母或数字键")
+                self.note(crate::platform::desktop().shortcut_hint())
             }
         } else if self.drafts.pending.is_some() {
             if k.key == "escape" {

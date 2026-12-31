@@ -89,13 +89,6 @@ fn windows_shortcut_uses_virtual_key_and_modifiers() {
     assert_eq!(shortcut_tag(Shortcut::parse("⌃⌥N").unwrap()), Some(0x34e));
     assert_eq!(shortcut_tag(Shortcut::parse("⇧⌘0").unwrap()), Some(0xc30));
 }
-pub const DEFAULT_SHORTCUT: &str = "⌃⌥N";
-pub fn shortcut_label(key: &str) -> String {
-    key.replace('⌃', "Ctrl+")
-        .replace('⌥', "Alt+")
-        .replace('⇧', "Shift+")
-        .replace('⌘', "Win+")
-}
 pub const MONOSPACE: &str = "Consolas";
 pub const COPY_REQUEST: &str = "复制 PowerShell";
 pub fn request_example(address: &str, body: &str) -> String {

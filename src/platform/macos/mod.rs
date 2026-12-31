@@ -75,9 +75,5 @@ pub async fn send(payload: Value) -> i32 {
         _ => 500,
     }
 }
-pub const DEFAULT_SHORTCUT: &str = "⌥⌘N";
-pub fn shortcut_label(key: &str) -> String {
-    key.to_owned()
-}
 pub const MONOSPACE: &str = "Menlo";
 pub const COPY_REQUEST: &str = "复制 cURL";

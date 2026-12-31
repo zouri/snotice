@@ -576,11 +576,14 @@ impl Settings {
             if hook.is_some_and(|id| *id != l["hook"]) || hook.is_none() && !self.matches(t, good) {
                 continue;
             }
+            let path = strv(&l["path"]);
+            let shortcut = (t == 3).then(|| crate::platform::desktop().shortcut_label(path));
+            let path = shortcut.as_deref().unwrap_or(path);
             let name = arr(&self.cfg["hooks"])
                 .iter()
                 .find(|a| a["id"] == l["hook"])
                 .map(|a| strv(&a["name"]))
-                .unwrap_or(strv(&l["path"]));
+                .unwrap_or(path);
             let id = format!("log-{}", l["id"]);
             let row_id = SharedString::from(id.clone());
             let open = self.expanded.contains(&id);
@@ -627,11 +630,7 @@ impl Settings {
                                         http["user_agent"].as_str().unwrap_or("未提供")
                                     ))
                                 } else {
-                                    u.panel().child(format!(
-                                        "{}\n{}",
-                                        strv(&l["path"]),
-                                        strv(&l["peer"])
-                                    ))
+                                    u.panel().child(format!("{}\n{}", path, strv(&l["peer"])))
                                 };
                                 r.child(
                                     u.small(format!(
@@ -821,8 +820,11 @@ impl Settings {
                                     .border_color(u.line())
                                     .bg(u.field())
                                     .child(
-                                        bold(crate::platform::shortcut_label(strv(&d["shortcut"])))
-                                            .text_size(px(16.)),
+                                        bold(
+                                            crate::platform::desktop()
+                                                .shortcut_label(strv(&d["shortcut"])),
+                                        )
+                                        .text_size(px(16.)),
                                     ),
                             )
                             .child(self.simulate_button(i, "模拟触发").h(px(32.))),
@@ -1101,7 +1103,7 @@ fn source_label(d: &Value, service: &Value) -> String {
             return format!(
                 "{} · {}",
                 SOURCE_TITLES[t],
-                crate::platform::shortcut_label(strv(&d["shortcut"]))
+                crate::platform::desktop().shortcut_label(strv(&d["shortcut"]))
             );
         }
         2 if d["builtin"] == true => "内置服务器",

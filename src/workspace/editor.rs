@@ -34,7 +34,7 @@ fn draft(t: usize, cfg: &Value, service: Option<usize>) -> Value {
             }
         }
         3 => {
-            d["shortcut"] = json!(crate::platform::DEFAULT_SHORTCUT);
+            d["shortcut"] = json!(crate::platform::desktop().default_shortcut());
             d["body"] = json!("休息一下")
         }
         _ => d["body"] = json!("收到 HTTP 请求"),
@@ -560,13 +560,14 @@ impl Settings {
                             .border_color(if self.recording { u.accent() } else { u.line() })
                             .rounded_md()
                             .h(px(36.))
-                            .w(px(168.))
+                            .min_w(px(168.))
+                            .px_3()
                             .bg(if self.recording { u.tint() } else { u.field() })
                             .text_color(u.accent())
                             .child(bold(if self.recording {
                                 "请按下组合键".to_owned()
                             } else {
-                                crate::platform::shortcut_label(strv(&d["shortcut"]))
+                                crate::platform::desktop().shortcut_label(strv(&d["shortcut"]))
                             })),
                         |s, _, _| {
                             s.recording = true;

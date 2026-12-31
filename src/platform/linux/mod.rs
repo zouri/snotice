@@ -17,18 +17,11 @@ pub use x11::{
 
 pub const SHOW_ON_CREATE: bool = true;
 pub const NATIVE_APPEARANCE: Option<fn(i32)> = None;
-pub const DEFAULT_SHORTCUT: &str = "⌃⌥N";
 pub const MONOSPACE: &str = "DejaVu Sans Mono";
 pub const COPY_REQUEST: &str = "复制 cURL";
 
 pub fn x11() -> bool {
     super::desktop() == super::Desktop::X11
-}
-pub fn shortcut_label(key: &str) -> String {
-    key.replace('⌃', "Ctrl+")
-        .replace('⌥', "Alt+")
-        .replace('⇧', "Shift+")
-        .replace('⌘', "Super+")
 }
 pub fn configure_multicast(socket: &socket2::Socket) -> std::io::Result<()> {
     socket.set_reuse_address(true)
