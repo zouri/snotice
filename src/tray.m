@@ -85,7 +85,7 @@ void install(void) {
     status.button.toolTip = @"SNotice";
     NSMenu *menu = [NSMenu new];
     menu.delegate = target;
-    for (NSArray *entry in @[@[@1,@"设置…"],@[],
+    for (NSArray *entry in @[@[@1,@"打开主界面"],@[],
                             @[@14,@"暂停接收"],@[@15,@"静音"],
                             @[],@[@19,@"退出 SNotice"]]) {
         if (!entry.count) { [menu addItem:NSMenuItem.separatorItem]; continue; }

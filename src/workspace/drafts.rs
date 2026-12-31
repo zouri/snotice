@@ -11,6 +11,9 @@ pub(super) enum Leave {
 #[derive(Default)]
 pub(super) struct Drafts {
     pub step: Option<Step>,
+    pub source: usize,
+    pub submitting: bool,
+    pub inline: std::collections::HashMap<String, String>,
     pub editor: Option<Value>,
     pub service: Option<Value>,
     pub pending: Option<Leave>,
@@ -176,6 +179,8 @@ impl Settings {
             &self.scroll
         };
         let anchor = ScrollAnchor::for_handle(scroll.clone());
+        let wizard_scroll =
+            (self.drafts.step.is_some() && path.starts_with("/d/")).then(|| scroll.clone());
         let msg = msg.into();
         self.drafts.error = Some((path.into(), msg.clone(), anchor.clone()));
         if let Some(input) = self.inputs.get(path) {
@@ -183,13 +188,35 @@ impl Settings {
         }
         w.on_next_frame(move |w, cx| {
             anchor.scroll_to(w, cx);
-            w.on_next_frame(|w, _| w.refresh());
+            w.on_next_frame(move |w, _| {
+                // Wizard errors sit below the input. Keep its label and focus ring in view.
+                if let Some(scroll) = wizard_scroll {
+                    let y = (scroll.offset().y + px(164.)).min(px(0.));
+                    scroll.set_offset(point(px(0.), y));
+                }
+                w.refresh();
+            });
             w.refresh();
         });
         Err(msg)
     }
 
     pub(super) fn error_at(&self, path: &str) -> Option<Stateful<Div>> {
+        if let Some(msg) = self.drafts.inline.get(path)
+            && !self
+                .drafts
+                .error
+                .as_ref()
+                .is_some_and(|(key, _, _)| key == path)
+        {
+            return Some(
+                div()
+                    .id(SharedString::from(format!("inline-{path}")))
+                    .text_color(self.ui.danger())
+                    .text_size(px(13.))
+                    .child(msg.clone()),
+            );
+        }
         let (key, msg, anchor) = self.drafts.error.as_ref()?;
         (key == path).then(|| {
             div()

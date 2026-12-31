@@ -263,7 +263,9 @@ impl Settings {
     pub(super) fn sync_animation_preview(&mut self, w: &mut Window, cx: &mut Cx) {
         let rule = &self.data["d"];
         let selected = (matches!(self.page, Page::Edit(_))
-            && matches!(self.drafts.step, None | Some(Step::Effects))
+            && (self.drafts.step.is_none()
+                || (self.drafts.step == Some(Step::Effects)
+                    && self.expanded.contains("effect-settings")))
             && self.expanded.contains("fx5")
             && rule["cfg"]["animationPosition"] == "custom")
             .then(|| strv(&rule["cfg"]["animation"]));

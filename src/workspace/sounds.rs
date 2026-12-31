@@ -186,7 +186,7 @@ impl Settings {
             choices.push((selected.into(), format!("{selected}（文件缺失）")))
         }
         row()
-            .child(div().w(px(90.)).child("提示音"))
+            .child(self.effect_label("提示音", 90.))
             .child(
                 u.select(selected, choices, |s, k, _, _| {
                     s.data["d"]["cfg"]["tone"] = json!(k);
@@ -345,7 +345,6 @@ impl Settings {
             if let (Some(start), Some(end)) = (clip[0].as_f64(), clip[1].as_f64()) {
                 info = info.child(u.small(format!("{} 至 {}", time(start), time(end))))
             }
-            info = info.child(self.asset_users("tone", &id));
             let file = f.to_owned();
             let trim = file.clone();
             let mut line = row()
@@ -417,8 +416,7 @@ impl Settings {
                             )
                             .text_color(self.ui.accent()),
                     )
-                    .child(bold(name.to_owned()).flex_1())
-                    .child(self.asset_users("tone", &format!("system:{f}"))),
+                    .child(bold(name.to_owned()).flex_1()),
             );
         }
         list

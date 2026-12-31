@@ -701,9 +701,9 @@ impl Render for Settings {
                 },
             )));
         }
-        if let Page::Edit(i) = self.page
-            && step != Some(Step::Source)
-        {
+        if let Some(step) = step {
+            main = main.child(self.creation_footer(step));
+        } else if let Page::Edit(i) = self.page {
             main = main.child(
                 row()
                     .justify_end()
@@ -711,43 +711,23 @@ impl Render for Settings {
                     .py(px(10.))
                     .border_t_1()
                     .border_color(u.line())
-                    .child(
-                        u.button("预览全部", |s, _, _| s.play_sample(None))
-                            .when(step.is_some(), |r| r.bg(u.bg())),
-                    )
-                    .child(u.tool("square", "停止预览", |s, _, _| {
-                        s.audio.pending = None;
-                        panel::ask(json!(["stop"]))?;
-                        Ok(())
-                    }))
-                    .child(grow().when(
-                        self.reduced_motion && !(self.layout.compact && step.is_some()),
-                        |r| {
-                            r.child(u.small(if self.layout.compact {
-                                "已减弱动态效果"
-                            } else {
-                                "已跟随系统减弱动态效果"
-                            }))
-                        },
-                    ))
-                    .child(
-                        u.button("取消", back)
-                            .when(step.is_some(), |r| r.bg(u.bg()).text_color(u.quiet())),
-                    )
-                    .map(|r| {
-                        if step == Some(Step::Content) {
-                            r.child(u.primary("下一步：通知效果", Self::next_effects))
+                    .child(u.button("预览全部", |s, _, _| s.play_sample(None)))
+                    .child(grow().when(self.reduced_motion, |r| {
+                        r.child(u.small(if self.layout.compact {
+                            "已减弱动态效果"
                         } else {
-                            r.child(u.primary(
-                                if i.is_none() {
-                                    "创建触发器"
-                                } else {
-                                    "保存修改"
-                                },
-                                Self::commit,
-                            ))
-                        }
-                    }),
+                            "已跟随系统减弱动态效果"
+                        }))
+                    }))
+                    .child(u.button("取消", back))
+                    .child(u.primary(
+                        if i.is_none() {
+                            "创建触发器"
+                        } else {
+                            "保存修改"
+                        },
+                        Self::commit,
+                    )),
             );
         }
         let end_drag = |s: &mut Self, _: &MouseUpEvent, _: &mut Window, cx: &mut Cx| {
@@ -764,6 +744,17 @@ impl Render for Settings {
             .text_size(px(14.))
             .line_height(px(21.))
             .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(|s, _, _, cx| {
+                if std::mem::take(&mut s.ui.keyboard_focus) {
+                    cx.notify();
+                }
+            }))
+            .capture_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.key == "tab" && !s.ui.keyboard_focus {
+                    s.ui.keyboard_focus = true;
+                    cx.notify();
+                }
+            }))
             .capture_key_up(cx.listener(|s, e: &KeyUpEvent, w, cx| {
                 if e.keystroke.key == "enter" && std::mem::take(&mut s.keys.suppress_enter) {
                     w.prevent_default();
@@ -787,7 +778,13 @@ impl Render for Settings {
                     .min_w_0()
                     .h_full()
                     .justify_center()
-                    .child(main.max_w(px(if self.layout.split { 1392. } else { 1052. }))),
+                    .child(main.max_w(px(if step.is_some() {
+                        640. + 2. * padding
+                    } else if self.layout.split {
+                        1392.
+                    } else {
+                        1052.
+                    }))),
             );
         if let Some(modal) = self.modal {
             self.ui.scroll = Some(self.dialog_scroll.clone());

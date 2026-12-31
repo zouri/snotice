@@ -122,7 +122,16 @@ impl Settings {
                 node.child(
                     canvas(
                         move |bounds, w, _| {
-                            let y = scroll.offset().y + scroll.bounds().top() - bounds.top();
+                            let viewport = scroll.bounds();
+                            let mut delta = viewport.top() - bounds.top();
+                            if EFFECTS.contains(&name) {
+                                // Reveal the first controls without moving an already visible group.
+                                let reveal = bounds.size.height.min(viewport.size.height * 0.75);
+                                delta = delta
+                                    .max(px(0.))
+                                    .min(viewport.bottom() - bounds.top() - reveal);
+                            }
+                            let y = scroll.offset().y + delta;
                             scroll.set_offset(point(
                                 px(0.),
                                 y.clamp(-scroll.max_offset().height, px(0.)),
@@ -156,27 +165,9 @@ impl Settings {
             .py_2()
             .border_b_1()
             .border_color(u.line())
-            .child(
-                u.tool(
-                    "chevron-left",
-                    if step == Step::Source {
-                        "返回我的触发器"
-                    } else {
-                        "上一步"
-                    },
-                    move |s, w, cx| {
-                        match step {
-                            Step::Source => return back(s, w, cx),
-                            Step::Content => s.show_step(Step::Source, w),
-                            Step::Effects => s.show_step(Step::Content, w),
-                        }
-                        Ok(())
-                    },
-                )
-                .ml(-px(8.))
-                .size(px(30.)),
-            );
-        for (i, label) in ["触发方式", "通知内容", "通知效果"].into_iter().enumerate() {
+            .min_h(px(60.))
+            .child(h2("新增触发器"));
+        for (i, label) in ["触发方式", "基本配置", "通知效果"].into_iter().enumerate() {
             let current = i == step as usize;
             let done = i < step as usize;
             if i > 0 {
@@ -228,6 +219,11 @@ impl Settings {
             });
         for section in &self.sections {
             let name = section.name;
+            if name == "模拟触发"
+                && matches!(self.page, Page::Detail(i) if kind(&self.cfg["hooks"][i]) == 3)
+            {
+                continue;
+            }
             if EFFECTS.contains(&name) || (name == "输入参数" && kind(&self.data["d"]) == 3) {
                 continue;
             }

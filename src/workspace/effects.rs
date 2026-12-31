@@ -245,20 +245,27 @@ impl Settings {
         }
         cx.notify()
     }
+    pub(super) fn effect_label(&self, title: &'static str, width: f32) -> Div {
+        if self.drafts.step.is_some() {
+            self.field_label(title, false).w(px(134.))
+        } else {
+            div().w(px(width)).child(title)
+        }
+    }
     fn range(&self, k: &str) -> Div {
         let path = format!("/d/cfg/{k}");
         let spec = range_for(&path).unwrap();
         let value = self.data["d"]["cfg"][k].as_f64().unwrap_or_default();
         row()
             .gap_2()
-            .child(div().w(px(94.)).child(spec.1))
+            .child(self.effect_label(spec.1, 94.))
             .child(self.slider(Track::Setting(spec), (value - spec.2) / (spec.3 - spec.2)))
             .child(self.input(&path).flex_none().w(px(65.)))
             .child(self.ui.small(spec.5).w(px(20.)))
     }
     fn color_row(&self, k: &str, label: &'static str) -> Div {
         row()
-            .child(div().w(px(90.)).child(label))
+            .child(self.effect_label(label, 90.))
             .child(ColorPicker::new(&self.colors[k]))
             .child(
                 self.ui
@@ -272,7 +279,7 @@ impl Settings {
         label: &'static str,
         options: Vec<(String, String)>,
     ) -> Div {
-        row().child(div().w(px(90.)).child(label)).child(
+        row().child(self.effect_label(label, 90.)).child(
             self.ui
                 .select(
                     strv(&self.data["d"]["cfg"][k]),
@@ -450,28 +457,33 @@ impl Settings {
                         opts(&crate::hooks::ANIMATION_POSITIONS),
                     )
                     .when(custom, |r| {
-                        r.child(div().ml_4().child("自动吸附")).child(u.switch(
-                            snap,
-                            move |s, _, _| {
-                                s.data["d"]["cfg"]["animationSnap"] = json!(!snap);
-                                Ok(())
-                            },
-                        ))
+                        r.child(if self.drafts.step.is_some() {
+                            self.field_label("自动吸附", false)
+                        } else {
+                            div().ml_4().child("自动吸附")
+                        })
+                        .child(u.switch(snap, move |s, _, _| {
+                            s.data["d"]["cfg"]["animationSnap"] = json!(!snap);
+                            Ok(())
+                        }))
                     });
-                box_.child(self.animation_controls())
-                    .child(position)
-                    .when(custom, |r| {
-                        r.child(self.position_preview(snap))
-                            .child(self.range("animationX"))
-                            .child(self.range("animationY"))
-                    })
-                    .child(self.range("animationSize"))
-                    .child(self.range("animationOpacity"))
-                    .child(self.range("animationRepeat"))
-                    .when(c["animationRepeat"].as_u64().unwrap_or(1) > 1, |r| {
-                        r.child(self.range("animationInterval"))
-                    })
-                    .child(self.range("animationSpeed"))
+                box_.when(self.drafts.step.is_some(), |r| {
+                    r.child(self.field_label("动画素材", false))
+                })
+                .child(self.animation_controls())
+                .child(position)
+                .when(custom, |r| {
+                    r.child(self.position_preview(snap))
+                        .child(self.range("animationX"))
+                        .child(self.range("animationY"))
+                })
+                .child(self.range("animationSize"))
+                .child(self.range("animationOpacity"))
+                .child(self.range("animationRepeat"))
+                .when(c["animationRepeat"].as_u64().unwrap_or(1) > 1, |r| {
+                    r.child(self.range("animationInterval"))
+                })
+                .child(self.range("animationSpeed"))
             }
             _ => box_
                 .child(self.sound_controls())

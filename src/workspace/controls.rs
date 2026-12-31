@@ -33,6 +33,7 @@ pub(super) struct Menu {
 pub(super) struct Ui {
     pub scroll: Option<ScrollHandle>,
     pub focused_input: Option<String>,
+    pub keyboard_focus: bool,
     pub dark: bool,
     pub view: WeakEntity<Settings>,
     pub next: Cell<usize>,
@@ -108,6 +109,7 @@ impl Ui {
             next: Cell::new(0),
             scroll: None,
             focused_input: None,
+            keyboard_focus: false,
         }
     }
     pub fn color(&self, light: u32, dark: u32) -> Rgba {
@@ -206,7 +208,9 @@ impl Ui {
         self.reveal(node)
             .id(self.id())
             .tab_index(0)
-            .focus(|r| r.shadow(self.ring()))
+            .when(self.keyboard_focus, |node| {
+                node.focus(|r| r.shadow(self.ring()))
+            })
     }
     pub fn click(
         &self,
@@ -538,6 +542,15 @@ impl Settings {
                         s.stop_playback()
                     }
                 }
+                if key.starts_with("/d/") && !s.drafts.inline.is_empty() {
+                    s.refresh_errors(None, false);
+                }
+                cx.notify();
+            } else if matches!(event, InputEvent::Blur)
+                && key.starts_with("/d/")
+                && effects::range_for(&key).is_none()
+            {
+                s.refresh_errors(Some(&key), false);
                 cx.notify();
             } else if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. })
                 && effects::range_for(&key).is_some()
@@ -579,6 +592,13 @@ impl Settings {
     pub(super) fn input(&self, path: &str) -> Div {
         let multi = path == "/payload";
         let body = self.multiline_body(path);
+        let invalid = self
+            .drafts
+            .error
+            .as_ref()
+            .is_some_and(|(key, _, _)| key == path)
+            || self.drafts.inline.contains_key(path);
+        let focused = self.ui.focused_input.as_deref() == Some(path);
         self.ui.reveal(
             div()
                 .min_w_0()
@@ -600,21 +620,19 @@ impl Settings {
                     self.ui.field()
                 })
                 .border_1()
-                .border_color(
-                    if self
-                        .drafts
-                        .error
-                        .as_ref()
-                        .is_some_and(|(key, _, _)| key == path)
-                    {
-                        self.ui.danger()
-                    } else if path == "/search" {
-                        self.ui.group()
-                    } else {
-                        self.ui.line()
-                    },
-                )
-                .rounded(px(7.))
+                .border_color(if invalid {
+                    self.ui.danger()
+                } else if focused {
+                    self.ui.accent()
+                } else if path == "/search" {
+                    self.ui.group()
+                } else {
+                    self.ui.line()
+                })
+                .when(!invalid && !focused, |r| {
+                    r.hover(|h| h.border_color(self.ui.accent()))
+                })
+                .rounded(px(6.))
                 .flex()
                 .items_center()
                 .px(px(2.))
@@ -629,18 +647,31 @@ impl Settings {
                         .when(body, |i| i.h_full())
                         .when(multi, |i| i.h_full().font_family("Menlo")),
                 )
-                .when(self.ui.focused_input.as_deref() == Some(path), |r| {
-                    r.shadow(self.ui.ring())
+                .when(focused, |r| {
+                    let color = if invalid {
+                        self.ui.danger()
+                    } else {
+                        self.ui.accent()
+                    };
+                    r.shadow(vec![BoxShadow {
+                        color: Rgba { a: 0.22, ..color }.into(),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(2.),
+                    }])
                 }),
         )
     }
     pub(super) fn labeled(&self, title: &'static str, path: &str) -> Div {
-        col()
-            .gap_2()
-            .mt(px(12.))
-            .child(title)
-            .children(self.error_at(path))
-            .child(self.input(path).flex_none())
+        let item = self.form_input(title, false, path);
+        if self.drafts.step.is_some() && path.starts_with("/d/cfg/") {
+            return item.child(self.ui.small(if path.ends_with("title") {
+                "留空时使用触发器名称。"
+            } else {
+                "留空时使用通知正文。"
+            }));
+        }
+        item.mt_4()
     }
     pub(super) fn reset_input(&mut self, path: &str, text: String, w: &mut Window, cx: &mut Cx) {
         if let Some(v) = self.data.pointer_mut(path) {

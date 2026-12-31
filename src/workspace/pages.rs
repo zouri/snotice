@@ -482,29 +482,53 @@ impl Settings {
     }
     pub(super) fn pick(&self) -> Div {
         let u = &self.ui;
-        let mut page = col().max_w(px(720.)).child(h2("新建触发器").mb(px(16.)));
+        let mut page = col().gap_2().child(self.field_label("触发方式", true));
+        let descriptions = [
+            "接收脚本或应用发送的 HTTP 请求。",
+            "接收局域网内的组播消息。",
+            "订阅指定服务器的消息主题。",
+            "按下指定组合键时触发提醒。",
+        ];
         for (t, name) in SOURCE_TITLES.into_iter().enumerate() {
-            let (notice, service) = source_choice(&self.cfg, t);
+            let (notice, _) = source_choice(&self.cfg, t);
+            let selected = self.drafts.source == t;
             let hover = u.hover();
             let pressed = u.tint();
-            if t > 0 {
-                page = page.child(div().ml(px(56.)).h(px(1.)).bg(u.color(0xe5e9ef, 0x3b4048)));
-            }
             page = page.child(
                 u.click(
                     row()
-                        .mx(-px(12.))
                         .px(px(12.))
+                        .bg(u.group())
                         .h(px(76.))
                         .gap(px(16.))
                         .rounded_lg()
                         .child(u.symbol(t, 40.).rounded_full())
-                        .child(section_title(name).flex_1())
+                        .child(
+                            col()
+                                .flex_1()
+                                .gap_1()
+                                .child(bold(name))
+                                .child(u.small(descriptions[t])),
+                        )
                         .when_some(notice, |r, text| {
                             r.child(u.small(text).text_color(u.warning()))
                         })
-                        .child(u.arrow(false)),
-                    move |s, w, cx| s.pick_source(t, service, w, cx),
+                        .when(selected, |r| r.bg(u.tint()))
+                        .child(
+                            row()
+                                .size(px(18.))
+                                .rounded_full()
+                                .border_1()
+                                .justify_center()
+                                .border_color(if selected { u.accent() } else { u.line() })
+                                .when(selected, |r| {
+                                    r.child(div().size(px(10.)).rounded_full().bg(u.accent()))
+                                }),
+                        ),
+                    move |s, _, _| {
+                        s.drafts.source = t;
+                        Ok(())
+                    },
                 )
                 .hover(move |r| r.bg(hover))
                 .active(move |r| r.bg(pressed)),
@@ -704,7 +728,7 @@ impl Settings {
                     Ok(())
                 },
             ));
-        let mut effects_row = row().flex_wrap().gap_3();
+        let mut effects_row = row().flex_1().min_w_0().flex_wrap().gap_3();
         for n in arr(&d["fx"])
             .iter()
             .filter_map(Value::as_u64)
@@ -715,26 +739,20 @@ impl Settings {
                     row()
                         .gap_1()
                         .child(icon(format!("effect{n}"), 16.).text_color(u.quiet()))
-                        .child(u.small(*label)),
+                        .child(*label),
                 );
             }
         }
         let mut page = col()
             .child(self.mark("接入信息", header))
-            .child(
-                col()
-                    .gap_2()
-                    .mt_3()
-                    .mb_4()
-                    .ml(px(52.))
-                    .child(strv(&d["body"]).to_owned())
-                    .child(effects_row),
-            )
-            .child(self.connection(d));
+            .child(self.connection(i, effects_row).mt_5());
         if t != 3 && !arr(&d["fields"]).is_empty() {
             page = page.child(self.field_table(d));
         }
         for (id, title) in [("simulate", "模拟触发"), ("recent", "调用记录")] {
+            if t == 3 && id == "simulate" {
+                continue;
+            }
             let open = self.expanded.contains(id);
             let mut section = col()
                 .mt_4()
@@ -768,7 +786,8 @@ impl Settings {
         page
     }
 
-    fn connection(&self, d: &Value) -> Div {
+    fn connection(&self, i: usize, effects_row: Div) -> Div {
+        let d = &self.cfg["hooks"][i];
         let u = &self.ui;
         let t = kind(d);
         let line = |label: &'static str| {
@@ -776,11 +795,45 @@ impl Settings {
                 .min_h(px(36.))
                 .child(u.small(label).w(px(80.)).flex_none())
         };
-        let block = col().bg(u.group()).rounded_lg().px_4().py_2();
+        let body = strv(&d["body"]);
+        let block = col()
+            .bg(u.group())
+            .rounded_lg()
+            .px_4()
+            .py_2()
+            .when(t == 3, |r| {
+                r.py_3().child(
+                    self.mark(
+                        "模拟触发",
+                        line("组合键")
+                            .mb_1()
+                            .child(
+                                row()
+                                    .h(px(32.))
+                                    .px_3()
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(u.line())
+                                    .bg(u.field())
+                                    .child(
+                                        bold(strv(&d["shortcut"]).to_owned()).text_size(px(16.)),
+                                    ),
+                            )
+                            .child(self.simulate_button(i, "模拟触发").h(px(32.))),
+                    ),
+                )
+            })
+            .when(!body.trim().is_empty(), |r| {
+                r.child(
+                    line("通知正文")
+                        .items_start()
+                        .py_2()
+                        .child(grow().child(body.to_owned())),
+                )
+            })
+            .child(line("通知效果").child(effects_row));
         if t == 3 {
-            return block.child(
-                line("组合键").child(bold(strv(&d["shortcut"]).to_owned()).text_size(px(18.))),
-            );
+            return block;
         }
         let builtin = t == 2 && d["builtin"] == true;
         let broker = &self.cfg["services"]["broker"];
@@ -890,17 +943,17 @@ impl Settings {
         let u = &self.ui;
         let d = &self.cfg["hooks"][i];
         let t = kind(d);
-        let mut panel = col().gap_3().mt_2();
+        let mut panel = col().gap_4().mt_2().ml_6();
         if matches!(t, 1 | 2) {
-            panel = panel.child(
-                row()
-                    .child(div().w(px(92.)).child(if t == 1 {
-                        "发送方 IPv4"
-                    } else {
-                        "发布主题"
-                    }))
-                    .child(grow().child(self.input("/origin"))),
-            );
+            panel = panel.child(self.form_input(
+                if t == 1 {
+                    "发送方 IPv4"
+                } else {
+                    "发布主题"
+                },
+                false,
+                "/origin",
+            ));
         }
         if t != 3 {
             panel = panel.child(
@@ -950,36 +1003,10 @@ impl Settings {
         panel
             .child(
                 row()
-                    .child(grow().child(u.small(if t == 3 {
-                        "仅触发通知，不发送按键"
-                    } else {
-                        "仅本机模拟，不测试网络连接"
-                    })))
-                    .child(u.primary(
-                        if self.testing.is_some() {
-                            "测试中…"
-                        } else {
-                            ["模拟 POST", "模拟接收组播", "模拟发布消息", "模拟快捷键"][t]
-                        },
-                        move |s, _, cx| {
-                            if s.testing.is_some() {
-                                return Ok(());
-                            }
-                            let origin = strv(&s.data["origin"]).trim();
-                            let request = json!([
-                                "test",
-                                s.cfg["hooks"][i]["id"],
-                                s.data["payload"],
-                                if origin.is_empty() {
-                                    "127.0.0.1"
-                                } else {
-                                    origin
-                                }
-                            ]);
-                            s.run_test(request, cx);
-                            Ok(())
-                        },
-                    )),
+                    .child(grow().child(u.small("仅本机模拟，不测试网络连接")))
+                    .child(
+                        self.simulate_button(i, ["模拟 POST", "模拟接收组播", "模拟发布消息"][t]),
+                    ),
             )
             .when(!self.result.is_empty(), |r| {
                 r.child(
@@ -993,7 +1020,35 @@ impl Settings {
                 )
             })
     }
-    fn run_test(&mut self, request: Value, cx: &mut Cx) {
+    fn simulate_button(&self, i: usize, label: &'static str) -> Stateful<Div> {
+        self.ui.primary(
+            if self.testing.is_some() {
+                "测试中…"
+            } else {
+                label
+            },
+            move |s, _, cx| {
+                if s.testing.is_some() {
+                    return Ok(());
+                }
+                let origin = strv(&s.data["origin"]).trim();
+                let request = json!([
+                    "test",
+                    s.cfg["hooks"][i]["id"],
+                    s.data["payload"],
+                    if origin.is_empty() {
+                        "127.0.0.1"
+                    } else {
+                        origin
+                    }
+                ]);
+                s.run_test(request, kind(&s.cfg["hooks"][i]) == 3, cx);
+                Ok(())
+            },
+        )
+    }
+
+    fn run_test(&mut self, request: Value, shortcut: bool, cx: &mut Cx) {
         self.result.clear();
         let payload = self.data["payload"].clone();
         let origin = self.data["origin"].clone();
@@ -1014,8 +1069,13 @@ impl Settings {
             let _ = weak.update(cx, |s, cx| {
                 s.testing = None;
                 if s.data["payload"] == payload && s.data["origin"] == origin {
-                    s.result = result.map_or_else(|e| e, |v| strv(&v).to_owned());
-                    s.expanded.insert("simulate".into());
+                    let message = result.map_or_else(|e| e, |v| strv(&v).to_owned());
+                    if shortcut {
+                        s.note(message);
+                    } else {
+                        s.result = message;
+                        s.expanded.insert("simulate".into());
+                    }
                 }
                 s.read_logs(true, cx);
                 cx.notify();
@@ -1038,7 +1098,7 @@ fn source_label(d: &Value, service: &Value) -> String {
     }
 }
 
-fn source_choice(cfg: &Value, t: usize) -> (Option<&'static str>, Option<usize>) {
+pub(super) fn source_choice(cfg: &Value, t: usize) -> (Option<&'static str>, Option<usize>) {
     let services = &cfg["services"];
     let enabled = |list: &Value| arr(list).iter().position(|s| s["enabled"] == true);
     match t {

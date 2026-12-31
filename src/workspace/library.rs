@@ -149,13 +149,8 @@ impl Settings {
                 .when(!active, |r| r.hover(|r| r.bg(u.tint()))),
             );
         }
-        let mut page = col()
-            .child(row().child(h2("素材管理")).when(!sounds, |r| {
-                r.child(u.button("停止预览", |_, _, _| {
-                    panel::ask(json!(["stop"])).map(|_| ())
-                }))
-            }))
-            .child(row().mt_4().justify_between().child(tabs).child(u.primary(
+        let mut page = col().child(row().child(h2("素材管理"))).child(
+            row().mt_4().justify_between().child(tabs).child(u.primary(
                 if sounds {
                     "导入音频…"
                 } else {
@@ -165,7 +160,8 @@ impl Settings {
                     s.import_media(tab, None, cx);
                     Ok(())
                 },
-            )));
+            )),
+        );
         let group = || col().gap_3().bg(u.group()).rounded_lg().p_3();
         if sounds {
             return page
@@ -201,37 +197,6 @@ impl Settings {
             )
             .hover(|r| r.underline()),
         )
-    }
-
-    pub(super) fn asset_users(&self, key: &str, id: &str) -> Div {
-        let users = references(&self.cfg["hooks"], key, id);
-        if users.is_empty() {
-            return div();
-        }
-        let token = format!("refs:{key}:{id}");
-        let open = self.expanded.contains(&token);
-        let locked = if id.starts_with("custom:") {
-            " · 引用中不可删除"
-        } else {
-            ""
-        };
-        col()
-            .child(
-                self.ui
-                    .click(
-                        row().gap_1().child(self.ui.arrow(open)).child(
-                            self.ui
-                                .small(format!("{} 个触发器{locked}", users.len()))
-                                .text_color(self.ui.accent()),
-                        ),
-                        move |s, _, _| {
-                            s.toggle(token.clone());
-                            Ok(())
-                        },
-                    )
-                    .hover(|r| r.underline()),
-            )
-            .when(open, |r| r.child(self.reference_links(&users)))
     }
 
     pub(super) fn reference_links(&self, users: &[&str]) -> Div {
@@ -304,7 +269,7 @@ impl Settings {
             );
         let preview = id.clone();
         line = line
-            .child(info.child(self.asset_users("animation", &id)))
+            .child(info)
             .child(u.tool("pause1", "预览动画", move |_, _, _| {
                 let rule = json!({"name":"预览动画","enabled":true,"fields":[],"body":"","fx":[5],
                     "cfg":{"animation":preview}});
