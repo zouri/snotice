@@ -1,3 +1,8 @@
+[patch.crates-io]
+# GPUI's transitive dependencies; remove when upstream ships the fixes.
+block = { path = "vendor/block-0.1.6" }
+proc-macro-error2 = { path = "vendor/proc-macro-error2-2.0.1" }
+
 [package]
 name="snotice"
 version="0.1.0"

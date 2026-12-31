@@ -2,7 +2,7 @@
 
 macOS 菜单栏通知服务。Rust 常驻进程接收 HTTP、MCP、UDP 组播和 MQTT 消息，调用系统通知或原生覆盖层。设置与日志共用按需启动的 GPUI 子进程，关窗后退出。
 
-当前基线仅支持 macOS。没有旧版配置导入、Agent Hooks 或审批接口。
+最低支持 macOS 13。没有旧版配置导入、Agent Hooks 或审批接口。
 
 ## 构建与启动
 
@@ -73,7 +73,7 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 
 在「通用设置」管理闪屏、弹幕、动画特效、声音开关和显示位置，在各触发器内配置通知效果。网络监听统一在「服务设置」管理。
 
-升级时保留已有触发器和服务。原独立组播和 MQTT 配置不再生效，下次保存时移除。原 `POST /api/notify` 返回 404，请创建 HTTP 触发器并更新调用地址和请求字段。
+升级前请从配置文件中删除旧的顶层 `multicast`、`mqtt` 和 `previewSeconds` 字段，否则配置无法加载。组播和 MQTT 连接由 `services` 管理。原 `POST /api/notify` 返回 404，请创建 HTTP 触发器并更新调用地址和请求字段。
 
 设置保存到 `~/Library/Application Support/net.zouri.snotice/config.json`。界面可调整通知通道、特效、显示位置和预览时间。日志只保留最近 1000 条请求摘要，不落盘。
 

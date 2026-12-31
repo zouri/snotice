@@ -146,12 +146,16 @@ func soundRequest(_ bytes: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
     }
     if op == "animation-info", let id = args.last as? String, let url = AnimationLibrary.resolve(id) {
       let movie = AnimationLibrary.asset(url)
-      guard let video = movie.tracks(withMediaType: .video).first, movie.duration.seconds.isFinite else {
-        return reply(["error": "无法读取动画"])
+      let (duration, size) = try AnimationLibrary.onWorker {
+        let duration = try await movie.load(.duration).seconds
+        guard duration.isFinite, let video = try await movie.loadTracks(withMediaType: .video).first else {
+          throw NSError(domain: "SNotice", code: 6, userInfo: [NSLocalizedDescriptionKey: "无法读取动画"])
+        }
+        let (size, transform) = try await video.load(.naturalSize, .preferredTransform)
+        return (duration, size.applying(transform))
       }
-      let size = video.naturalSize.applying(video.preferredTransform)
       let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-      let info = String(format: "%.1f 秒 · %.0f × %.0f · %@", movie.duration.seconds, abs(size.width),
+      let info = String(format: "%.1f 秒 · %.0f × %.0f · %@", duration, abs(size.width),
                         abs(size.height), ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
       return reply(["value": info])
     }

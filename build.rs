@@ -21,7 +21,7 @@ fn main() {
     let target = env::var("TARGET")
         .unwrap()
         .replace("aarch64", "arm64")
-        .replace("-darwin", "-macosx11.0");
+        .replace("-darwin", "-macosx13.0");
     assert!(
         Command::new("xcrun")
             .args([
@@ -59,7 +59,7 @@ fn main() {
     assert!(
         Command::new("clang")
             .args([
-                "-mmacosx-version-min=11.0",
+                "-mmacosx-version-min=13.0",
                 "-fobjc-arc",
                 "-O2",
                 "-c",

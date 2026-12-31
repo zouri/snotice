@@ -7,7 +7,7 @@
 - src/main.rs 初始化 GPUI 事件循环、菜单栏和服务，不创建常驻设置窗口。src/tray.m 将菜单动作发回 Rust。
 - src/server.rs 在专用线程运行 Tokio 和 Axum，负责访问控制、REST 和 MCP。src/notification.rs 校验请求、合并默认值并通过 C ABI 调用 Swift。
 - src/triggers.rs 在父进程按需启动独立的 Tokio 工作线程，管理 IPv4 组播和 MQTT 订阅，不随 HTTP 重启。配置通过 panel.rs 传回父进程；连接状态变化只刷新已经打开的面板。网络触发器和快捷键共用通知校验、通道开关和投递流程。
-- src/hooks.rs 校验自定义触发器、填充模板并投递组合效果。HTTP 使用 POST /api/hooks/{id}；设备消息按服务 ID 和主题匹配。src/triggers/services.rs 管理多组播及多外部 MQTT 服务，同一服务共享连接，修改配置时只重建受影响的工作任务。读取配置时跳过已退役的顶层 mqtt 和 multicast 字段，不启动独立监听。
+- src/hooks.rs 校验自定义触发器、填充模板并投递组合效果。HTTP 使用 POST /api/hooks/{id}；设备消息按服务 ID 和主题匹配。src/triggers/services.rs 管理多组播及多外部 MQTT 服务，同一服务共享连接，修改配置时只重建受影响的工作任务。
 - src/hotkeys.rs 管理全局快捷键（type 3），由父进程的 src/tray.m 在主线程通过 Carbon 注册。按键事件使用空参数触发通知，不依赖 HTTP 或设置窗口。保存时先注册新组合，写入成功后才释放旧组合。
 - src/triggers/local.rs 在父进程使用独立运行时承载内置 MQTT Broker，默认关闭，不持久化 MQTT 消息。开启局域网监听需要认证；关闭时销毁运行时和客户连接。服务配置及触发器模板不通过 MCP 公开。
 - src/Overlay.swift 在主线程处理 AppKit 面板、Core Animation、显示器布局和系统通知。每个目标显示器独立建窗，动画结束或屏幕布局改变时清理。

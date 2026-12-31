@@ -198,8 +198,7 @@ fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec<Val
                 }
                 raw["barrageColor"] = cfg["ink"].clone();
                 raw["barrageFontSize"] = cfg["size"].clone();
-                let duration = cfg["barrageTime"].as_u64().or(cfg["speed"].as_u64());
-                raw["barrageDuration"] = json!(duration.unwrap_or(6) * 1000);
+                raw["barrageDuration"] = json!(cfg["barrageTime"].as_u64().unwrap_or(6) * 1000);
             }
             4 => {
                 if config["showSound"] != false {
@@ -219,11 +218,8 @@ fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec<Val
                             }
                             id
                         }
-                        None => match cfg["tone"].as_u64() {
-                            Some(440) => "Pop",
-                            Some(880) => "Ping",
-                            _ => "Glass",
-                        },
+                        None if cfg["tone"].is_null() => "system:Glass.aiff",
+                        None => return Err("提示音文件名无效".into()),
                     };
                     results.push(
                         json!({"category":"sound","title":title,"message":"","showSound":true,
@@ -261,9 +257,7 @@ fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec<Val
         match effect {
             0 => payload["dismissSeconds"] = json!(cfg["seconds"].as_u64().unwrap_or(4)),
             1 => {
-                if !cfg["edgeSpeed"].is_null() {
-                    payload["edgeSpeed"] = cfg["edgeSpeed"].clone();
-                }
+                payload["edgeSpeed"] = json!(cfg["edgeSpeed"].as_u64().unwrap_or(100));
                 payload["edgeTrail"] = json!(cfg["edgeTrail"].as_u64().unwrap_or(20));
             }
             2 => {
@@ -283,10 +277,7 @@ fn render(rule: &Value, input: Option<&Value>, config: &Value) -> Result<Vec<Val
                     json!(cfg["backgroundOpacity"].as_f64().unwrap_or(93.) / 100.);
                 payload["laneFraction"] = json!(cfg["lane"].as_f64().unwrap_or(22.) / 100.);
                 payload["barrageLane"] = json!("top");
-                let travel = match cfg["scrollSpeed"].as_u64() {
-                    Some(percent) => 600.0 / percent as f64,
-                    None => cfg["speed"].as_f64().unwrap_or(6.0),
-                };
+                let travel = 600.0 / cfg["scrollSpeed"].as_u64().unwrap_or(100) as f64;
                 payload["travelSeconds"] = json!(travel);
             }
             _ => {}
@@ -396,7 +387,6 @@ pub fn validate(list: &Value) -> Result<(), String> {
             ("opacity", 5, 35),
             ("fillTime", 1, 6),
             ("size", 16, 60),
-            ("speed", 3, 15),
             ("scrollSpeed", 25, 300),
             ("barrageTime", 1, 30),
             ("lane", 10, 85),
@@ -663,24 +653,20 @@ mod tests {
         assert!(validate(&json!([r])).is_err());
     }
     #[test]
-    fn sound_library_and_legacy_tones() {
+    fn sound_library() {
         let mut r = rule();
         r["fx"] = json!([4]);
         r["cfg"]["volume"] = json!(35);
         let config = notification::config(0);
-        for (tone, expected) in [
-            (json!(440), "Pop"),
-            (json!(660), "Glass"),
-            (json!(880), "Ping"),
-            (json!("system:Basso.aiff"), "system:Basso.aiff"),
-            (json!("custom:完成 2.wav"), "custom:完成 2.wav"),
-        ] {
-            r["cfg"]["tone"] = tone;
+        for tone in ["system:Basso.aiff", "custom:完成 2.wav"] {
+            r["cfg"]["tone"] = json!(tone);
             validate(&json!([r])).unwrap();
             let out = render(&r, None, &config).unwrap();
-            assert_eq!(out[0]["soundName"], expected);
+            assert_eq!(out[0]["soundName"], tone);
             assert_eq!(out[0]["soundVolume"], 0.35);
         }
+        r["cfg"]["tone"] = json!(440);
+        assert!(validate(&json!([r])).is_err());
         for invalid in [
             "custom:",
             "custom:../file.wav",
@@ -762,10 +748,9 @@ mod tests {
     fn barrage_content_speed_and_lifetime() {
         let mut r = rule();
         let config = notification::config(0);
-        r["cfg"]["speed"] = json!(9);
-        let old = render(&r, None, &config).unwrap();
-        assert_eq!(old[3]["travelSeconds"], 9.0);
-        assert_eq!(old[3]["barrageDuration"], 9000);
+        let defaults = render(&r, None, &config).unwrap();
+        assert_eq!(defaults[3]["travelSeconds"], 6.0);
+        assert_eq!(defaults[3]["barrageDuration"], 6000);
         r["cfg"]["line"] = json!("构建完成：{project}");
         for (speed, time) in [(25, 1), (200, 1), (200, 30)] {
             r["cfg"]["scrollSpeed"] = json!(speed);
@@ -813,7 +798,7 @@ mod tests {
     fn edge_speed_is_independent_of_duration() {
         let mut r = rule();
         let config = notification::config(0);
-        assert!(render(&r, None, &config).unwrap()[1]["edgeSpeed"].is_null());
+        assert_eq!(render(&r, None, &config).unwrap()[1]["edgeSpeed"], 100);
         for speed in [25, 100, 200, 400] {
             r["cfg"]["edgeSpeed"] = json!(speed);
             validate(&json!([r])).unwrap();

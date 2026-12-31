@@ -4,7 +4,6 @@ import ServiceManagement
 
 @_cdecl("login_item")
 public func loginItem(_ change: Int32) -> Int32 {
-  guard #available(macOS 13, *) else { return -1 }
   let item = SMAppService.mainApp
   do {
     if change == 1 { try item.register() }
@@ -508,9 +507,9 @@ private final class ScreenOverlay {
       }
     }
     let center = NotificationCenter.default
-    playbackObservers.append(center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime,
+    playbackObservers.append(center.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification,
       object: item, queue: .main) { [weak self] _ in self?.clear() })
-    playbackObservers.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
+    playbackObservers.append(center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
       object: item, queue: .main) { [weak self] _ in
       guard let self, let player = self.player else { return }
       self.playsRemaining -= 1

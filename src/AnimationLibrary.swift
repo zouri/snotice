@@ -3,6 +3,20 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 enum AnimationLibrary {
+  // Only bridge synchronous background callers. Never block AppKit or a Swift task.
+  static func onWorker<T>(_ operation: @escaping () async throws -> T) throws -> T {
+    precondition(!Thread.isMainThread)
+    let done = DispatchSemaphore(value: 0)
+    var result: Result<T, Error>!
+    Task.detached {
+      do { result = .success(try await operation()) }
+      catch { result = .failure(error) }
+      done.signal()
+    }
+    done.wait()
+    return try result.get()
+  }
+
   static let custom = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("net.zouri.snotice/Effects", isDirectory: true)
   static let maxDuration = 30.0
@@ -49,26 +63,28 @@ enum AnimationLibrary {
     AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
   }
 
-  static func importFile(_ url: URL, into directory: URL = custom, replacing file: String? = nil) throws -> String {
+  static func importFile(_ url: URL, into directory: URL = custom, replacing file: String? = nil) async throws -> String {
     func invalid(_ message: String) -> NSError {
       NSError(domain: "SNotice", code: 6, userInfo: [NSLocalizedDescriptionKey: message])
     }
     guard validFile(url) else { throw invalid("请选择不超过 200 MB 的 MOV 视频文件") }
     let movie = asset(url)
-    let tracks = movie.tracks(withMediaType: .video)
-    guard movie.isPlayable, tracks.count == 1, let video = tracks.first, video.isSelfContained,
-          video.hasMediaCharacteristic(.containsAlphaChannel) else {
+    let tracks = try await movie.loadTracks(withMediaType: .video)
+    guard try await movie.load(.isPlayable), tracks.count == 1, let video = tracks.first,
+          try await video.load(.isSelfContained),
+          try await video.load(.mediaCharacteristics).contains(.containsAlphaChannel) else {
       throw invalid("请选择带 Alpha 透明通道的 MOV 视频（HEVC Alpha 或 ProRes 4444）")
     }
-    let duration = movie.duration.seconds
+    let duration = try await movie.load(.duration).seconds
     guard duration > 0, duration <= maxDuration else { throw invalid("动画时长需在 30 秒以内") }
-    guard max(video.naturalSize.width, video.naturalSize.height) <= 4096 else {
+    let size = try await video.load(.naturalSize)
+    guard max(size.width, size.height) <= 4096 else {
       throw invalid("动画宽高不能超过 4096 像素")
     }
     // Decode a frame before committing the import, not on the AppKit thread.
     let generator = AVAssetImageGenerator(asset: movie)
     generator.maximumSize = CGSize(width: 256, height: 256)
-    _ = try generator.copyCGImage(at: CMTimeMultiplyByFloat64(movie.duration, multiplier: 0.5), actualTime: nil)
+    _ = try await generator.image(at: CMTime(seconds: duration / 2, preferredTimescale: 600))
 
     let fs = FileManager.default
     try fs.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -109,7 +125,7 @@ func animationFrames(_ id: UnsafePointer<CChar>, _ poster: Bool, _ context: Unsa
                      _ receive: @convention(c) (UnsafeMutableRawPointer, UnsafeRawPointer, Int, Int) -> Bool) -> Double {
   guard let url = AnimationLibrary.resolve(String(cString: id)) else { return 0 }
   let movie = AnimationLibrary.asset(url)
-  let duration = movie.duration.seconds
+  guard let duration = try? AnimationLibrary.onWorker({ try await movie.load(.duration).seconds }) else { return 0 }
   guard duration > 0, duration <= AnimationLibrary.maxDuration else { return 0 }
   let frames = poster ? 1 : min(48, max(1, Int(ceil(duration * 12))))
   let generator = AVAssetImageGenerator(asset: movie)
@@ -121,7 +137,7 @@ func animationFrames(_ id: UnsafePointer<CChar>, _ poster: Bool, _ context: Unsa
   for i in 0..<frames {
     let keepGoing = autoreleasepool { () -> Bool in
       let time = CMTime(seconds: duration * (Double(i) + 0.5) / Double(frames), preferredTimescale: 600)
-      guard let frame = try? generator.copyCGImage(at: time, actualTime: nil) else { return true }
+      guard let frame = try? AnimationLibrary.onWorker({ try await generator.image(at: time).image }) else { return true }
       guard let bitmap = CGContext(data: nil, width: frame.width, height: frame.height,
         bitsPerComponent: 8, bytesPerRow: frame.width * 4, space: CGColorSpaceCreateDeviceRGB(),
         bitmapInfo: format), let pixels = bitmap.data else { return false }
@@ -152,7 +168,8 @@ func animationImport(_ replacement: UnsafePointer<CChar>?, _ context: UnsafeMuta
     imports.async {
       let context = UnsafeMutableRawPointer(bitPattern: token)!
       do {
-        try AnimationLibrary.importFile(url, replacing: file).withCString { reply(context, true, $0) }
+        let name = try AnimationLibrary.onWorker { try await AnimationLibrary.importFile(url, replacing: file) }
+        name.withCString { reply(context, true, $0) }
       } catch {
         error.localizedDescription.withCString { reply(context, false, $0) }
       }

@@ -94,10 +94,6 @@ fn read(path: &Path) -> Result<Value, String> {
     };
     let raw: Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
     for (k, v) in raw.as_object().ok_or("Expected settings object")? {
-        // Ignore retired settings; the next save drops them.
-        if matches!(k.as_str(), "multicast" | "mqtt" | "previewSeconds") {
-            continue;
-        }
         if !valid(k, v) {
             return Err(format!("Invalid config field: {k}"));
         }
@@ -202,12 +198,6 @@ fn roundtrip() {
     v["appearance"] = json!("dark");
     assert!(!valid("appearance", &json!("unknown")));
     write(&p, &v).unwrap();
-    assert_eq!(read(&p).unwrap(), v);
-    let mut legacy = v.clone();
-    legacy["mqtt"] = json!({"enabled":true});
-    legacy["multicast"] = json!({"enabled":true});
-    legacy["previewSeconds"] = json!(4);
-    write(&p, &legacy).unwrap();
     assert_eq!(read(&p).unwrap(), v);
     v["allow"] = json!("");
     write(&p, &v).unwrap();

@@ -80,17 +80,10 @@ fn normalize(d: &mut Value, cfg: &Value) {
     });
     if let Some(map) = c.as_object() {
         for (k, v) in map {
-            if !v.is_null() && k != "speed" {
+            if !v.is_null() {
                 defaults[k] = v.clone()
             }
         }
-    }
-    if let Some(tone) = c["tone"].as_u64() {
-        defaults["tone"] = json!(match tone {
-            440 => "system:Pop.aiff",
-            880 => "system:Ping.aiff",
-            _ => "system:Glass.aiff",
-        })
     }
     d["cfg"] = defaults;
     for f in d["fields"].as_array_mut().unwrap() {
@@ -1167,7 +1160,7 @@ mod tests {
         check_content(&d).unwrap();
     }
     #[test]
-    fn draft_compatibility() {
+    fn new_drafts_validate_for_all_sources() {
         let cfg = json!({"services":{"groups":[{"id":"home"}]}});
         for t in 0..4 {
             let mut d = draft(t, &cfg, None);
@@ -1195,13 +1188,13 @@ mod tests {
         assert_eq!(d["cfg"]["animationSnap"], false);
     }
     #[test]
-    fn legacy_speed_tone_and_defaults() {
-        let mut d = json!({"fields":[["key","",false,"string","替代"]],"cfg":{"speed":12,"tone":880,"edgeTime":4},"body":"{key}"});
+    fn effect_defaults_and_field_fallback() {
+        let mut d = json!({"fields":[["key","",false,"string","替代"]],"cfg":{},"body":"{key}"});
         normalize(&mut d, &json!({}));
-        assert_eq!(d["cfg"]["scrollSpeed"], 50);
-        assert_eq!(d["cfg"]["barrageTime"], 12);
-        assert_eq!(d["cfg"]["edgeSpeed"], 50);
-        assert_eq!(d["cfg"]["tone"], "system:Ping.aiff");
+        assert_eq!(d["cfg"]["scrollSpeed"], 100);
+        assert_eq!(d["cfg"]["barrageTime"], 6);
+        assert_eq!(d["cfg"]["edgeSpeed"], 100);
+        assert_eq!(d["cfg"]["tone"], "system:Glass.aiff");
         assert_eq!(sample(&d)[1], "替代");
     }
 }
