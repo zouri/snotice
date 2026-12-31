@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SNotice
+Comment=Desktop notification service
+Comment[zh_CN]=桌面通知服务
+Exec=/usr/bin/snotice
+Icon=net.zouri.snotice
+Terminal=false
+Categories=Utility;
+StartupNotify=false

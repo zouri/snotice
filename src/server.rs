@@ -156,7 +156,7 @@ impl Service {
             "initialize" => json!({
                 "protocolVersion":p["protocolVersion"].as_str().filter(|s|!s.trim().is_empty()).unwrap_or("2024-11-05"),
                 "capabilities":{"tools":{"listChanged":false}},
-                "serverInfo":{"name":"snotice-http-mcp","version":"0.1.0"},
+                "serverInfo":{"name":"snotice-http-mcp","version":env!("CARGO_PKG_VERSION")},
                 "instructions":"Call SNotice tools via tools/list and tools/call over /api/mcp."
             }),
             "ping" | "notifications/initialized" if id.is_null() => return None,

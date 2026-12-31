@@ -41,3 +41,9 @@ src/panel.rs 以内部参数 --panel-child 启动同一可执行文件，通过�
 ## 构建边界
 
 Cargo 管理 Rust 依赖。macOS 下 build.rs 仅使用 swiftc 编译 Swift 桥接代码，AppKit 和 Carbon 由 Rust 直接调用，package.sh 组装应用、图标和 Info.plist，并进行本地签名。Bundle ID 为 net.zouri.snotice。Windows 下 build.rs 跳过原生编译，使用 Rust 的 Win32 绑定，Linux 使用 GPUI 的 X11 和 Wayland 后端。桌面 CI 包含三个系统，Linux 额外使用隔离的 Xvfb 测试快捷键冲突和释放。
+
+### 发布产物
+
+根包 Cargo.toml 是应用版本的唯一来源。MCP 响应和命令行通过 `CARGO_PKG_VERSION` 读取版本，打包脚本从 Cargo 获取同一版本，macOS 仅在暂存副本中替换 Info.plist 的版本字段。程序在初始化 GPUI 前处理 `--version`，可在无桌面会话的 CI 验证解包后的可执行文件，不触发托盘、监听端口或登录项操作。
+
+`package.sh` 负责 macOS 和 Linux 的构建及暂存，具体流程位于 `packaging/`。macOS 使用 ditto 保留签名包结构；Linux 使用 dpkg-shlibdeps 解析二进制链接依赖，额外声明动态加载库和桌面工具。Windows 使用 PowerShell 7 生成便携 ZIP，WebP 动画已嵌入程序，无需复制原始 MOV。

@@ -1,5 +1,5 @@
 name: SNotice
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 
@@ -46,3 +46,38 @@ jobs:
             swiftc "$PWD"/src/platform/macos/*.swift "$test" -o "$RUNNER_TEMP/snotice-test"
             "$RUNNER_TEMP/snotice-test"
           done
+
+  packages:
+    needs: [core, desktop]
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    env:
+      SNOTICE_DIST_DIR: dist/packages
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - name: Install Debian packaging and desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev desktop-file-utils libasound2-dev libssl-dev libfontconfig1-dev libwayland-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libvulkan-dev
+      - name: Package and verify macOS or Linux
+        if: runner.os != 'Windows'
+        run: sh package.sh
+      - name: Package and verify Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SNotice-${{ runner.os }}-${{ runner.arch }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/packages/*.zip
+            dist/packages/*.deb
+            dist/packages/*.sha256

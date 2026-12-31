@@ -22,6 +22,14 @@ mod workspace;
 use workspace::Settings;
 
 fn main() {
+    // Package verification must not start GPUI, register a tray or bind a port.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version")
+    {
+        println!("SNotice {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     Application::new()
         .with_assets(workspace::Assets)
         .run(move |cx| {

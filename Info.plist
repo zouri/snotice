@@ -5,8 +5,8 @@
 <key>CFBundleName</key><string>SNotice</string>
 <key>CFBundleExecutable</key><string>snotice</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>PACKAGE_VERSION</string>
+<key>CFBundleShortVersionString</key><string>PACKAGE_VERSION</string>
 <key>CFBundleIconFile</key><string>SNotice.icns</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>

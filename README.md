@@ -46,6 +46,22 @@ open dist/SNotice.app
 
 产物为本地临时签名的 `dist/SNotice.app` 和 `dist/SNotice.zip`，未经公证。首次使用系统通知需授权。登录启动使用 macOS 13+ 的 SMAppService，建议先将应用移到“应用程序”，再从设置启用。
 
+## 桌面打包
+
+在目标系统上构建当前架构的 Release 包。默认输出到 `dist/`，设置 `SNOTICE_DIST_DIR` 可使用独立输出目录。
+
+| 系统 | 命令 | 产物 |
+| --- | --- | --- |
+| macOS 13+ | `sh package.sh` | `SNotice.app`、`SNotice.zip` |
+| Windows x64 | `pwsh -File packaging/windows.ps1` | `SNotice-<版本>-windows-x64.zip` |
+| Ubuntu 24.04 amd64 / arm64 | `sh package.sh` | `snotice_<版本>_<架构>.deb` |
+
+Windows 需要 PowerShell 7 和带有 `fxc.exe` 的 Windows SDK。便携包解压后运行 `SNotice.exe`，启用登录启动前先把它放到固定目录。Linux 除上述构建依赖外还需安装 `dpkg-dev desktop-file-utils`，使用 `sudo apt install ./dist/具体文件名.deb` 安装本地包。
+
+打包脚本解包后运行 `--version`，不启动服务。每个归档附带同名 `.sha256` 文件。在产物目录中，macOS 可用 `shasum -a 256 -c SNotice.zip.sha256`，Linux 可用 `sha256sum -c 文件名.deb.sha256`，Windows 可用 `Get-FileHash` 对照校验。校验值用于检查文件完整性，不代表发行者签名。
+
+手动运行 GitHub Actions 的 SNotice 工作流或推送 `v*` 标签时，三平台测试通过后会生成并上传构建产物，不会自动发布 Release。
+
 ## 接口
 
 默认监听 `127.0.0.1:38761`。端口被占用时启动失败，请先退出占用端口的实例。
