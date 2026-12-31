@@ -82,11 +82,3 @@ pub fn shortcut_label(key: &str) -> String {
 }
 pub const MONOSPACE: &str = "Menlo";
 pub const COPY_REQUEST: &str = "复制 cURL";
-pub fn request_example(address: &str, body: &str) -> String {
-    let quote = |s: &str| s.replace('\'', r"'\''");
-    format!(
-        "curl '{}' -H 'Content-Type: application/json' -d '{}'",
-        quote(address),
-        quote(body)
-    )
-}

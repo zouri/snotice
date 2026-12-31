@@ -2,11 +2,27 @@
 
 桌面通知服务。Rust 常驻进程接收 HTTP、MCP、UDP 组播和 MQTT 消息，调用系统通知或原生覆盖层。设置与日志共用按需启动的 GPUI 子进程，关窗后退出。
 
-完整桌面端最低支持 macOS 13，Windows x64 桌面端处于实验阶段。没有旧版配置导入、Agent Hooks 或审批接口。
+完整桌面端最低支持 macOS 13，Windows x64 和 Linux 桌面端处于实验阶段。没有旧版配置导入、Agent Hooks 或审批接口。
 
 ## 构建与启动
 
-规则校验、模板、通知参数和配置文件写入属于独立的 `snotice-core`。在 macOS、Windows 或 Linux 上可用 Rust 2024 工具链运行 `cargo test --locked -p snotice-core`，不需要 GPUI 或 Xcode。Linux 暂仅支持核心库。
+规则校验、模板、通知参数和配置文件写入属于独立的 `snotice-core`。在 macOS、Windows 或 Linux 上可用 Rust 2024 工具链运行 `cargo test --locked -p snotice-core`，不需要 GPUI 或 Xcode。Linux 桌面端另需以下依赖。
+
+### Linux（实验）
+
+在 Ubuntu 24.04 桌面环境中安装依赖后构建：
+
+```sh
+sudo apt install build-essential pkg-config libasound2-dev libssl-dev libfontconfig1-dev libwayland-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libvulkan-dev sound-theme-freedesktop zenity xdg-utils
+cargo build --locked -p snotice
+./target/debug/snotice
+```
+
+需要 Vulkan 驱动、会话 D-Bus、桌面通知服务和 StatusNotifierItem 托盘宿主。GNOME 可能需要启用 AppIndicator 扩展。登录启动引用当前可执行文件，移动文件后需重新启用。
+
+- X11：支持全局快捷键，透明效果需支持 ARGB、Shape 和合成管理器。显示目标按 X11 Screen 区分，同一 Screen 上的多个物理显示器视为一个桌面。可设 `SNOTICE_REDUCE_MOTION=1` 减少动态效果。
+- 原生 Wayland：支持托盘、设置、系统通知、提示音和网络触发；暂不提供全局快捷键及透明浮窗。含不支持效果的组合会在投递前整体拒绝。
+- 配置默认位于 `~/.config/net.zouri.snotice/config.json`，自定义提示音位于 `~/.local/share/net.zouri.snotice/Sounds`，遵循 XDG 目录设置。
 
 ### Windows x64（实验）
 
@@ -78,11 +94,11 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 
 ## 素材管理
 
-macOS 与 Windows 共用提示音库。可试听系统提示音、导入自定义音频（最多 20 MB）、重命名、定位文件、移到回收站，以及在波形上选择播放区间。支持 WAV、AIFF、MP3、FLAC、Ogg Vorbis 和 M4A（AAC/ALAC），具体取决于文件编码。裁剪不会改写音频，重命名不会改变触发器引用的文件名。
+三个平台共用提示音库实现。可试听系统提示音、导入自定义音频（最多 20 MB）、重命名、定位文件、移到回收站，以及在波形上选择播放区间。支持 WAV、AIFF、MP3、FLAC、Ogg Vorbis 和 M4A（AAC/ALAC），具体取决于文件编码。裁剪不会改写音频，重命名不会改变触发器引用的文件名。
 
 每个素材目录中的 `.snotice.json` 保存显示名称和裁剪区间。macOS 首次打开已有素材库时会读取旧扩展属性，无需重新导入。备份或移动素材库时请连同隐藏文件一起复制。系统自带提示音按本机文件名引用，跨系统后可能需要重新选择。
 
-两个平台均可预览内置动画。自定义透明 MOV 的导入和管理仅限 macOS。
+macOS、Windows 和 Linux X11 均可预览内置动画。自定义透明 MOV 的导入和管理仅限 macOS。
 
 替换自定义动画会保留素材 ID，引用它的触发器会使用新视频。
 

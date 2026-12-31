@@ -4,7 +4,7 @@ pub async fn send(payload: Value) -> i32 {
     if matches!(
         payload["category"].as_str(),
         Some("flash_full" | "flash_edge" | "barrage")
-    ) || (cfg!(windows) && payload["category"] == "animation")
+    ) || (!crate::platform::CUSTOM_MOVIES && payload["category"] == "animation")
     {
         return crate::effects::send(payload).await;
     }

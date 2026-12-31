@@ -11,11 +11,13 @@
 - Windows 父进程在 GPUI 主线程创建隐藏的 Win32 窗口，复用消息循环处理托盘、Explorer 重启和全局快捷键。IPC 线程把注册请求同步交给窗口线程。设置子进程使用同一可执行文件和管道，不创建托盘或监听端口。
 - Windows 使用 Shell_NotifyIconW 提交通知，提交成功不保证系统显示。支持的效果编号由平台声明，编辑器和投递前检查共用同一列表。
 
+- Linux 父进程通过 ksni 提供 StatusNotifierItem 托盘，通过会话 D-Bus 调用桌面通知服务。X11 下单独的连接监听快捷键和 RandR 变化，事件通过现有命令队列交给主线程；Shape 空输入区让浮窗不拦截点击。关闭最后一个 GPUI 窗口会终止 X11 事件循环，因此空闲时取消映射并缩小窗口。Wayland 不注册全局按键，也不创建浮窗。设置子进程仅通过 IPC 触发通知和预览。
+
 ## 素材与播放
 
 - `src/media` 统一实现导入、同名去重、素材索引、波形和非破坏性裁剪。原生文件选择器只返回音频路径。文件名是稳定 ID；设置子进程原子写入各目录的 `.snotice.json`，父进程只读。macOS 旧扩展属性仅在尚无对应记录时使用。
 - 父进程的 `src/notification.rs` 将独立提示音交给 Rust 播放，系统通知自身的提示声仍由平台控制。预览和正式触发各有一个播放通道，rodio 输出流在所属线程存活至播放结束。进度和跳转相对裁剪起点。波形在设置子进程后台逐帧取各声道绝对值峰值，最多保留 16384 个采样点。
-- Windows 内置动画由 `assets/effects/encode-webp.sh` 离线转码，嵌入可执行文件。`src/effects/movie.rs` 在后台顺序解码，用容量为两帧的队列限制预读，主线程按播放时钟更新纹理。macOS 使用原始 MOV。`tests/AnimationMedia.swift` 检查四个内置 MOV 的缩略图既有透明像素也有可见像素。开发机 FFmpeg 9.0.2 的 `alphaextract,signalstats` 在四个文件第 1 秒均测得 0 至 255 的 Alpha，FFmpeg 不是运行时依赖；Windows 渲染仍需另行验证。
+- Windows 和 Linux X11 内置动画由 `assets/effects/encode-webp.sh` 离线转码，嵌入可执行文件。`src/effects/movie.rs` 在后台顺序解码，用容量为两帧的队列限制预读，主线程按播放时钟更新纹理。macOS 使用原始 MOV。`tests/AnimationMedia.swift` 检查四个内置 MOV 的缩略图既有透明像素也有可见像素。开发机 FFmpeg 9.0.2 的 `alphaextract,signalstats` 在四个文件第 1 秒均测得 0 至 255 的 Alpha，FFmpeg 不是运行时依赖；Windows 渲染仍需另行验证。
 
 ## 父进程
 
@@ -25,7 +27,7 @@
 - src/hooks.rs 调用核心渲染规则并并发投递组合效果。HTTP 使用 POST /api/hooks/{id}；设备消息按服务 ID 和主题匹配。src/triggers/services.rs 管理多组播及多外部 MQTT 服务，同一服务共享连接，修改配置时只重建受影响的工作任务。
 - src/hotkeys.rs 管理全局快捷键（type 3），由父进程的 `src/platform/macos/hotkeys.rs` 在主线程通过 Carbon 注册。按键事件使用空参数触发通知，不依赖 HTTP 或设置窗口。保存时先注册新组合，写入成功后才释放旧组合。
 - src/triggers/local.rs 在父进程使用独立运行时承载内置 MQTT Broker，默认关闭，不持久化 MQTT 消息。开启局域网监听需要认证；关闭时销毁运行时和客户连接。服务配置及触发器模板不通过 MCP 公开。
-- `core/src/effects.rs` 计算时序，`src/effects` 在父进程 GPUI 主线程按显示器管理透明窗口，绘制闪光、边缘灯效、弹幕及 Windows 内置动画。同类替换，异类叠加。屏幕布局改变或停止时清空效果；空闲窗口在 macOS 关闭，在 Windows 缩小并隐藏以保留事件循环。
+- `core/src/effects.rs` 计算时序，`src/effects` 在父进程 GPUI 主线程按显示器管理透明窗口，绘制闪光、边缘灯效、弹幕及 Windows 和 Linux X11 内置动画。同类替换，异类叠加。屏幕布局改变或停止时清空效果；空闲窗口在 macOS 关闭，在 Windows 和 X11 缩小并隐藏以保留事件循环。
 - `src/platform/macos/Overlay.swift` 处理 macOS 登录项、系统通知和透明视频面板。
 - macOS 的 src/platform/macos/AnimationLibrary.swift 解析内置和自定义动画 ID。设置子进程在主线程选取 MOV，后台校验并复制到应用支持目录。自定义位置编辑器在后台抽取最多 48 帧缩略图，由 GPUI 在设置窗口内循环绘制，拖动与滑块共用同一组百分比坐标。配置只记录本地素材 ID 和播放参数；「单独预览」与正式触发均由父进程在透明面板中使用 AVPlayerLayer 静音播放，停止、替换或播放结束时释放。
 - src/prefs.rs 管理运行时配置、原子写入的 JSON 和内存日志。登录项状态由系统维护。
@@ -38,4 +40,4 @@ src/panel.rs 以内部参数 --panel-child 启动同一可执行文件，通过�
 
 ## 构建边界
 
-Cargo 管理 Rust 依赖。macOS 下 build.rs 仅使用 swiftc 编译 Swift 桥接代码，AppKit 和 Carbon 由 Rust 直接调用，package.sh 组装应用、图标和 Info.plist，并进行本地签名。Bundle ID 为 net.zouri.snotice。Windows 下 build.rs 跳过原生编译，使用 Rust 的 Win32 绑定，桌面构建与测试由 Windows CI 验证。
+Cargo 管理 Rust 依赖。macOS 下 build.rs 仅使用 swiftc 编译 Swift 桥接代码，AppKit 和 Carbon 由 Rust 直接调用，package.sh 组装应用、图标和 Info.plist，并进行本地签名。Bundle ID 为 net.zouri.snotice。Windows 下 build.rs 跳过原生编译，使用 Rust 的 Win32 绑定，Linux 使用 GPUI 的 X11 和 Wayland 后端。桌面 CI 包含三个系统，Linux 额外使用隔离的 Xvfb 测试快捷键冲突和释放。

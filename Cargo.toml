@@ -1,10 +1,11 @@
 [workspace]
 members = ["core"]
 default-members = [".", "core"]
-exclude = ["vendor/block-0.1.6", "vendor/proc-macro-error2-2.0.1"]
+exclude = ["vendor/xattr-0.2.3", "vendor/block-0.1.6", "vendor/proc-macro-error2-2.0.1"]
 
 [patch.crates-io]
 # GPUI's transitive dependencies; remove when upstream ships the fixes.
+xattr = { path = "vendor/xattr-0.2.3" }
 block = { path = "vendor/block-0.1.6" }
 proc-macro-error2 = { path = "vendor/proc-macro-error2-2.0.1" }
 
@@ -25,7 +26,7 @@ serde = { version = "1", features = ["derive"] }
 ipnet = "2"
 chrono = {version="0.4",default-features=false,features=["clock"]}
 async-channel="2"
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 image-webp = "0.2.5"
 raw-window-handle = "0.6"
 gpui-component = "=0.5.1"
@@ -44,6 +45,14 @@ dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-foundation = {version="0.3",default-features=false,features=["std","NSArray","NSDictionary","NSNotification","NSObject","NSString","NSGeometry","NSValue","NSBundle"]}
 objc2-app-kit = {version="0.3",default-features=false,features=["std","NSAccessibility","NSAppearance","NSApplication","NSRunningApplication","NSButton","NSButtonCell","NSCell","NSControl","NSEvent","NSGraphics","NSImage","NSMenu","NSMenuItem","NSResponder","NSScreen","NSStatusBar","NSStatusBarButton","NSStatusItem","NSView","NSWindow","NSWorkspace","NSColor","objc2-core-foundation"]}
+
+[target.'cfg(target_os="linux")'.dependencies]
+gpui = {version="=0.2.2",default-features=false,features=["x11","wayland"]}
+trash = {version="5",default-features=false,features=["freedesktop"]}
+image = {version="0.25",default-features=false,features=["png"]}
+zbus = {version="5",default-features=false,features=["tokio"]}
+ksni = {version="0.3",features=["blocking"]}
+x11rb = {version="0.13",features=["shape","randr"]}
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.5.3"

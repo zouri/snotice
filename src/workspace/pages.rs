@@ -141,6 +141,7 @@ impl Settings {
                     }
                 }))
         };
+        let overlays = crate::platform::effect_ids().contains(&1);
         col()
             .child(h2("通用设置"))
             .child(h3("应用"))
@@ -152,32 +153,35 @@ impl Settings {
             .child(h3("通知通道"))
             .child(
                 group()
-                    .child(switch("闪屏", "showFlash"))
-                    .child(switch("弹幕", "showBarrage"))
-                    .child(switch("动画特效", "showAnimation"))
+                    .when(overlays, |g| {
+                        g.child(switch("闪屏", "showFlash"))
+                            .child(switch("弹幕", "showBarrage"))
+                            .child(switch("动画特效", "showAnimation"))
+                    })
                     .child(switch("声音", "showSound")),
             )
-            .child(h3("屏幕"))
-            .child(
-                group().child(
-                    row()
-                        .h(px(60.))
-                        .justify_between()
-                        .child("屏幕效果显示位置")
-                        .child(
-                            u.select(
-                                strv(&self.cfg["display"]),
-                                opts(&[
-                                    ("primary", "主屏幕"),
-                                    ("cursor", "鼠标所在屏幕"),
-                                    ("all", "所有屏幕"),
-                                ]),
-                                |s, k, _, _| s.save("display", json!(k)),
-                            )
-                            .w(px(156.)),
-                        ),
-                ),
-            )
+            .when(overlays, |p| {
+                p.child(h3("屏幕")).child(
+                    group().child(
+                        row()
+                            .h(px(60.))
+                            .justify_between()
+                            .child("屏幕效果显示位置")
+                            .child(
+                                u.select(
+                                    strv(&self.cfg["display"]),
+                                    opts(&[
+                                        ("primary", "主屏幕"),
+                                        ("cursor", "鼠标所在屏幕"),
+                                        ("all", "所有屏幕"),
+                                    ]),
+                                    |s, k, _, _| s.save("display", json!(k)),
+                                )
+                                .w(px(156.)),
+                            ),
+                    ),
+                )
+            })
     }
     fn filters(&self, logs: bool) -> Div {
         let u = &self.ui;
@@ -483,6 +487,9 @@ impl Settings {
             "按下指定组合键时触发提醒。",
         ];
         for (t, name) in SOURCE_TITLES.into_iter().enumerate() {
+            if t == 3 && !crate::platform::supports_shortcuts() {
+                continue;
+            }
             let (notice, _) = source_choice(&self.cfg, t);
             let selected = self.drafts.source == t;
             let hover = u.hover();
@@ -1148,6 +1155,8 @@ mod tests {
                 json!({"type":3,"shortcut":"⌥⌘N"}),
                 if cfg!(windows) {
                     "全局快捷键 · Alt+Win+N"
+                } else if cfg!(target_os = "linux") {
+                    "全局快捷键 · Alt+Super+N"
                 } else {
                     "全局快捷键 · ⌥⌘N"
                 },

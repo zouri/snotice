@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{cell::RefCell, io::Cursor, sync::Arc};
 
 pub(crate) fn builtin(id: &str) -> Option<&'static [u8]> {
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     match id {
         "builtin:speed" => return Some(include_bytes!("../../assets/effects/speed.webp")),
         "builtin:dragon" => return Some(include_bytes!("../../assets/effects/dragon.webp")),
@@ -37,7 +37,7 @@ fn frames(bytes: &'static [u8], alpha: f32) -> Option<impl Iterator<Item = RgbaI
     }))
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) fn preview(
     id: &str,
     owner: std::sync::Weak<str>,

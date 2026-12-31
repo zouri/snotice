@@ -1162,7 +1162,12 @@ impl Settings {
         } else {
             3
         };
-        for ids in crate::platform::EFFECT_IDS.chunks(columns) {
+        // Rules imported from another desktop must still allow removing unavailable effects.
+        let available = crate::platform::effect_ids();
+        let visible: Vec<_> = (0..EFFECTS.len())
+            .filter(|n| available.contains(n) || fx.contains(&json!(n)))
+            .collect();
+        for ids in visible.chunks(columns) {
             let mut line = row().gap_3().mb_2();
             for &n in ids {
                 let label = EFFECTS[n];

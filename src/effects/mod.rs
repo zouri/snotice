@@ -95,6 +95,9 @@ fn show(
         let handle = if let Some(handle) = windows.get(&id) {
             *handle
         } else {
+            // GPUI maps X11 popups before we can clear the input shape.
+            #[cfg(target_os = "linux")]
+            let bounds = Bounds::new(bounds.origin, size(px(1.), px(1.)));
             let handle = cx
                 .open_window(
                     WindowOptions {

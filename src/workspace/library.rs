@@ -119,6 +119,9 @@ impl Settings {
             (MediaTab::Sounds, "提示音", "effect4"),
             (MediaTab::Animations, "动画特效", "effect5"),
         ] {
+            if key == MediaTab::Animations && !crate::platform::effect_ids().contains(&5) {
+                continue;
+            }
             let active = key == tab;
             tabs = tabs.child(
                 u.click(
