@@ -35,6 +35,6 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           for test in tests/*.swift; do
-            swiftc "$PWD"/src/*.swift "$test" -o "$RUNNER_TEMP/snotice-test"
+            swiftc "$PWD"/src/platform/macos/*.swift "$test" -o "$RUNNER_TEMP/snotice-test"
             "$RUNNER_TEMP/snotice-test"
           done

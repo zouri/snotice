@@ -118,7 +118,6 @@ public func deliver(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ context: UIn
   }
 }
 
-@_cdecl("snotice_reduce_motion")
 func reduceMotion() -> Int32 {
   NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
 }

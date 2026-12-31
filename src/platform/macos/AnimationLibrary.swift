@@ -26,8 +26,8 @@ enum AnimationLibrary {
       return resources.appendingPathComponent("Effects", isDirectory: true)
     }
     // cargo run has no app bundle. build.rs supplies an absolute source path.
-    return URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("assets/effects", isDirectory: true)
+    let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    return source.appendingPathComponent("../../../assets/effects", isDirectory: true).standardizedFileURL
   }
 
   private static func validFile(_ url: URL) -> Bool {

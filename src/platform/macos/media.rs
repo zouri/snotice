@@ -5,9 +5,9 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Weak;
 
 unsafe extern "C" {
-    fn sound_request(message: *const c_char) -> *mut c_char;
-    fn sound_release(reply: *mut c_char);
-    fn sound_import(
+    fn snotice_media_request(message: *const c_char) -> *mut c_char;
+    fn snotice_media_release(reply: *mut c_char);
+    fn snotice_pick_sound(
         context: *mut c_void,
         callback: extern "C" fn(*mut c_void, bool, *const c_char),
     );
@@ -21,7 +21,7 @@ pub fn pick(kind: MediaKind, replacement: Option<&str>) -> async_channel::Receiv
     let (tx, rx) = async_channel::bounded::<(bool, String)>(1);
     let context = Box::into_raw(Box::new(tx)).cast();
     match kind {
-        MediaKind::Sounds => unsafe { sound_import(context, picked_sound) },
+        MediaKind::Sounds => unsafe { snotice_pick_sound(context, picked_sound) },
         MediaKind::Animations => {
             let Ok(file) = replacement.map(CString::new).transpose() else {
                 imported(context, false, c"文件名无效".as_ptr());
@@ -79,12 +79,12 @@ pub fn reveal(path: &std::path::Path) -> Result<(), String> {
 
 pub fn native_media(message: Value) -> std::result::Result<Value, String> {
     let raw = CString::new(message.to_string()).unwrap();
-    let reply = unsafe { sound_request(raw.as_ptr()) };
+    let reply = unsafe { snotice_media_request(raw.as_ptr()) };
     if reply.is_null() {
         return Err("无法读取系统资源".into());
     }
     let parsed = unsafe { serde_json::from_slice::<Value>(CStr::from_ptr(reply).to_bytes()) };
-    unsafe { sound_release(reply) }
+    unsafe { snotice_media_release(reply) }
     let mut result = parsed.map_err(|e| e.to_string())?;
     if let Some(e) = result["error"].as_str() {
         return Err(e.into());

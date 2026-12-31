@@ -1,4 +1,4 @@
-// swiftc src/*.swift tests/ReducedOverlay.swift -o /tmp/snotice-motion-test
+// swiftc src/platform/macos/*.swift tests/ReducedOverlay.swift -o /tmp/snotice-motion-test
 import AppKit
 
 @main

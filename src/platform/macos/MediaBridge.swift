@@ -2,8 +2,8 @@ import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
 
-@_cdecl("sound_request")
-func soundRequest(_ bytes: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+@_cdecl("snotice_media_request")
+func mediaRequest(_ bytes: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
   func reply(_ object: [String: Any]) -> UnsafeMutablePointer<CChar>? {
     guard let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
     return strdup(String(decoding: data, as: UTF8.self))
@@ -53,11 +53,11 @@ func soundRequest(_ bytes: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
   } catch { return reply(["error": error.localizedDescription]) }
 }
 
-@_cdecl("sound_release")
-func soundRelease(_ bytes: UnsafeMutablePointer<CChar>) { free(bytes) }
+@_cdecl("snotice_media_release")
+func mediaRelease(_ bytes: UnsafeMutablePointer<CChar>) { free(bytes) }
 
-@_cdecl("sound_import")
-func soundImport(_ context: UnsafeMutableRawPointer,
+@_cdecl("snotice_pick_sound")
+func pickSound(_ context: UnsafeMutableRawPointer,
                  _ reply: @escaping @convention(c) (UnsafeMutableRawPointer, Bool, UnsafePointer<CChar>?) -> Void) {
   guard let window = NSApp.keyWindow else { reply(context, false, nil); return }
   let picker = NSOpenPanel()

@@ -4,7 +4,10 @@ fn main() {
         return;
     }
     let swift = format!("{}/overlay.o", env::var("OUT_DIR").unwrap());
-    let animations = format!("{}/src/AnimationLibrary.swift", env!("CARGO_MANIFEST_DIR"));
+    let animations = format!(
+        "{}/src/platform/macos/AnimationLibrary.swift",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let compiler = Command::new("xcrun")
         .args(["--find", "swiftc"])
         .output()
@@ -32,8 +35,8 @@ fn main() {
                 "-target",
                 &target,
                 "-emit-object",
-                "src/Overlay.swift",
-                "src/SoundLibrary.swift",
+                "src/platform/macos/Overlay.swift",
+                "src/platform/macos/MediaBridge.swift",
                 &animations,
                 "-o",
                 &swift
@@ -52,27 +55,7 @@ fn main() {
     );
     println!("cargo:rustc-link-arg={swift}");
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
-    println!("cargo:rerun-if-changed=src/Overlay.swift");
-    println!("cargo:rerun-if-changed=src/SoundLibrary.swift");
-    println!("cargo:rerun-if-changed=src/AnimationLibrary.swift");
-    let obj = format!("{}/tray.o", env::var("OUT_DIR").unwrap());
-    assert!(
-        Command::new("clang")
-            .args([
-                "-mmacosx-version-min=13.0",
-                "-fobjc-arc",
-                "-O2",
-                "-c",
-                "src/tray.m",
-                "-o",
-                &obj
-            ])
-            .status()
-            .unwrap()
-            .success()
-    );
-    println!("cargo:rustc-link-arg={obj}");
-    println!("cargo:rustc-link-lib=framework=AppKit");
-    println!("cargo:rustc-link-lib=framework=Carbon");
-    println!("cargo:rerun-if-changed=src/tray.m");
+    println!("cargo:rerun-if-changed=src/platform/macos/Overlay.swift");
+    println!("cargo:rerun-if-changed=src/platform/macos/MediaBridge.swift");
+    println!("cargo:rerun-if-changed=src/platform/macos/AnimationLibrary.swift");
 }

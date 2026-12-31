@@ -40,6 +40,10 @@ trash = {version="5",default-features=false,features=["coinit_apartmentthreaded"
 
 [target.'cfg(target_os="macos")'.dependencies]
 xattr = "1"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-foundation = {version="0.3",default-features=false,features=["std","NSArray","NSDictionary","NSNotification","NSObject","NSString","NSGeometry","NSValue","NSBundle"]}
+objc2-app-kit = {version="0.3",default-features=false,features=["std","NSAccessibility","NSAppearance","NSApplication","NSRunningApplication","NSButton","NSButtonCell","NSCell","NSControl","NSEvent","NSGraphics","NSImage","NSMenu","NSMenuItem","NSResponder","NSScreen","NSStatusBar","NSStatusBarButton","NSStatusItem","NSView","NSWindow","NSWorkspace","NSColor","objc2-core-foundation"]}
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.5.3"

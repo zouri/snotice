@@ -4,14 +4,12 @@ use snotice_core::Shortcut;
 mod media;
 pub use media::*;
 
-#[unsafe(no_mangle)]
-pub extern "C" fn command(tag: i32) {
-    crate::command(tag);
-}
-#[unsafe(no_mangle)]
-extern "C" fn tray_state(tag: i32) -> i32 {
-    super::tray_state(tag)
-}
+mod hotkeys;
+mod overlay;
+mod tray;
+pub use hotkeys::set_hotkey;
+pub use overlay::*;
+pub use tray::*;
 pub fn shortcut_tag(shortcut: Shortcut) -> Option<i32> {
     let [ctrl, alt, shift, meta] = shortcut.modifiers;
     let flags = i32::from(ctrl) * 4096
@@ -33,40 +31,17 @@ pub fn configure_multicast(socket: &socket2::Socket) -> std::io::Result<()> {
 
 mod native {
     unsafe extern "C" {
-        pub fn install();
-        pub fn refresh_tray();
-        pub fn panel_appearance(mode: i32);
-        pub fn snotice_reduce_motion() -> i32;
         pub fn login_item(change: i32) -> i32;
-        pub fn set_hotkey(tag: i32, enable: bool) -> bool;
         pub fn stop_effects();
 
     }
 }
 
-// Tray and window operations are invoked from GPUI's main thread.
-pub fn install() -> Result<(), String> {
-    unsafe { native::install() };
-    Ok(())
-}
-
 pub const SHOW_ON_CREATE: bool = false;
 pub const DEFAULT_TONE: &str = "system:Glass.aiff";
 pub const NATIVE_APPEARANCE: Option<fn(i32)> = Some(panel_appearance);
-pub fn refresh_tray() {
-    unsafe { native::refresh_tray() }
-}
-pub fn panel_appearance(mode: i32) {
-    unsafe { native::panel_appearance(mode) }
-}
-pub fn reduce_motion() -> bool {
-    unsafe { native::snotice_reduce_motion() != 0 }
-}
 pub fn login_item(change: i32) -> i32 {
     unsafe { native::login_item(change) }
-}
-pub fn set_hotkey(tag: i32, enable: bool) -> bool {
-    unsafe { native::set_hotkey(tag, enable) }
 }
 pub fn stop_effects() {
     crate::media::stop_all();
@@ -114,32 +89,4 @@ pub fn request_example(address: &str, body: &str) -> String {
         quote(address),
         quote(body)
     )
-}
-pub fn cursor_display(id: u32) -> bool {
-    unsafe extern "C" {
-        fn cursor_screen() -> u32;
-    }
-    unsafe { cursor_screen() == id }
-}
-
-pub fn show_overlay(w: &gpui::Window, id: u32) -> Result<(), String> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    unsafe extern "C" {
-        fn show_surface(view: *mut std::ffi::c_void, display: u32) -> bool;
-    }
-    if let Ok(handle) = HasWindowHandle::window_handle(w)
-        && let RawWindowHandle::AppKit(view) = handle.as_raw()
-        && unsafe { show_surface(view.ns_view.as_ptr(), id) }
-    {
-        return Ok(());
-    }
-    Err("无法显示透明窗口".into())
-}
-pub fn hide_overlay(w: &mut gpui::Window) {
-    w.remove_window();
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn reset_surfaces() {
-    crate::effects::reset();
 }

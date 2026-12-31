@@ -28,7 +28,7 @@
 | [工作区](../src/workspace.rs)、[编辑器](../src/workspace/editor.rs)、[效果控件](../src/workspace/effects.rs) | 扩展 `EFFECTS`、对应图标和面板，支持缩略图选择和单项预览。沿用 `play_sample` → [panel.rs](../src/panel.rs) → `hooks::sample`，不在设置进程建播放窗口。 |
 | [hooks.rs](../src/hooks.rs) | 在 `validate` 和 `render` 中校验素材 ID、位置和尺寸。仿照提示音分支单独生成内部 `category: "animation"`，保留 `title/message/display`、设 `showSound: false`，不走只接受现有视觉类别的 [normalize](../src/notification.rs)。保存时校验结构，播放时处理素材被移除的情况。 |
 | [配置](../src/prefs.rs)、[通用设置](../src/workspace/pages.rs)、[IPC](../src/panel.rs)、[默认值](../src/notification.rs) | 增加 `showAnimation` 通道开关及写入白名单，遵守通知总开关和现有显示器选择。老规则没有效果 5，不自动播放。 |
-| [Overlay.swift](../src/Overlay.swift) | 扩展 `Notice`。在 `deliver` 显式分派新类别，否则会落到全屏闪光；在 `ScreenOverlay.show` 显式处理新类型，否则会进入弹幕分支。每屏持有播放器、图层和观察者，复用 `clear/reset/stop_effects`。 |
+| [Overlay.swift](../src/platform/macos/Overlay.swift) | 扩展 `Notice`。在 `deliver` 显式分派新类别，否则会落到全屏闪光；在 `ScreenOverlay.show` 显式处理新类型，否则会进入弹幕分支。每屏持有播放器、图层和观察者，复用 `clear/reset/stop_effects`。 |
 | [构建](../build.rs)、[打包](../package.sh) | 若新增 Swift 播放器文件，纳入 swiftc 输入和重编译跟踪；内置素材、缩略图及清单在签名前复制到 `Contents/Resources/Effects`，验证安装包和开发环境的资源查找。 |
 
 ## 素材与调度
