@@ -38,9 +38,12 @@ fn resident_lock(path: &std::path::Path) -> Result<std::fs::File, String> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
+    // Windows LockFileEx cannot lock an append-only handle.
     let file = std::fs::File::options()
         .create(true)
-        .append(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
         .open(path.with_added_extension("lock"))
         .map_err(|e| e.to_string())?;
     file.try_lock()

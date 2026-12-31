@@ -253,6 +253,10 @@ fn wayland_mcp_schema_and_status_agree_with_preflight() {
     assert_eq!(caps["session"], "wayland");
     assert_eq!(caps["effectIds"], json!([0, 4]));
     assert_eq!(caps["globalShortcuts"], false);
+    assert_eq!(caps["overlays"], false);
+    assert_eq!(caps["loginStartup"], true);
+    assert_eq!(caps["notificationDuration"], false);
+    assert_eq!(caps["reducedMotionSource"], "none");
     let schema = &s.tools[0]["inputSchema"];
     assert_eq!(schema["required"], json!(["title", "message"]));
     assert!(schema["properties"].get("category").is_none());

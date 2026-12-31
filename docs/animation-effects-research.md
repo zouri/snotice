@@ -32,5 +32,5 @@
 
 ## 验证
 
-- [AnimationMedia.swift](../tests/AnimationMedia.swift) 检查自定义素材导入和四个内置 MOV 的透明像素。[ReducedOverlay.swift](../tests/ReducedOverlay.swift) 检查减少动态效果时的布局和时长。
+- [AnimationMedia.swift](../tests/macos/AnimationMedia.swift) 检查自定义素材导入和四个内置 MOV 的透明像素。[ReducedOverlay.swift](../tests/macos/ReducedOverlay.swift) 检查减少动态效果时的布局和时长。
 - 在真实桌面上检查黑白背景下的透明边缘、多屏位置、全屏应用、连续替换、手动停止和拔掉副屏。播放结束或替换后检查面板、播放器和观察者是否释放，旧回调不应关闭新面板。

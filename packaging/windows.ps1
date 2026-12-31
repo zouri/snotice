@@ -38,10 +38,21 @@ try {
     if ($process.ExitCode -ne 0 -or (Get-Content $output -Raw).Trim() -ne "SNotice $version") {
         throw 'Packaged executable failed its version check'
     }
-    $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-    Set-Content -LiteralPath "$archive.sha256" -Value "$hash  $name" -Encoding ascii
-    Move-Item -LiteralPath $archive, "$archive.sha256" -Destination $dist -Force
-    Write-Output (Join-Path $dist $name)
+    $files = @($archive)
+    if ($env:SNOTICE_INSTALLER -eq '1') {
+        $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+        if (-not (Test-Path $compiler)) { $compiler = (Get-Command ISCC.exe).Source }
+        & $compiler "/DVersion=$version" "/DBundle=$($bundle.FullName)" "/O$stage" 'packaging/windows/setup.iss'
+        if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed' }
+        $files += Join-Path $stage "SNotice-$version-windows-x64-setup.exe"
+    }
+    foreach ($file in $files) {
+        $name = Split-Path $file -Leaf
+        $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        Set-Content -LiteralPath "$file.sha256" -Value "$hash  $name" -Encoding ascii
+        Move-Item -LiteralPath $file, "$file.sha256" -Destination $dist -Force
+        Write-Output (Join-Path $dist $name)
+    }
 } finally {
     if ($stage -and (Test-Path -LiteralPath $stage)) {
         Remove-Item -LiteralPath $stage -Force -Recurse

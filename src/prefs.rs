@@ -104,7 +104,8 @@ pub fn load() -> Result<(PathBuf, Value), String> {
     Ok((path, saved))
 }
 pub fn init(path: PathBuf, saved: Value, mut live: Value) {
-    live["autoLaunchOnLogin"] = json!(crate::platform::login_item(-1) == 1);
+    live["autoLaunchOnLogin"] =
+        json!(crate::platform::desktop().login_startup() && crate::platform::login_item(-1) == 1);
     STORE
         .set(Mutex::new(Store { path, saved, live }))
         .ok()

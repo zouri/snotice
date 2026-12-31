@@ -38,6 +38,9 @@ impl Desktop {
     pub fn notification_duration(self) -> bool {
         self == Self::MacOS
     }
+    pub fn login_startup(self) -> bool {
+        self != Self::Headless
+    }
     pub fn custom_movies(self) -> bool {
         self == Self::MacOS
     }
@@ -94,6 +97,47 @@ impl Desktop {
             self.resolve(id as usize, &rule["cfg"]["animation"]).err()
         })
     }
+    /// Only report missing files from a successfully loaded library. Delivery
+    /// still resolves the actual file, which may change after this snapshot.
+    pub fn compatibility_issue(
+        self,
+        rule: &Value,
+        config: &Value,
+        sounds: &Value,
+        movies: &Value,
+    ) -> Option<&'static str> {
+        if let Some(issue) = self.rule_issue(rule, config) {
+            return Some(issue);
+        }
+        let missing = |files: &Value, file: &str| {
+            files
+                .as_array()
+                .is_some_and(|items| !items.iter().any(|v| v == file))
+        };
+        rule["fx"].as_array()?.iter().find_map(|effect| {
+            let id = effect.as_u64()?;
+            if !channel_enabled(id, config) {
+                return None;
+            }
+            use crate::tones::Tone;
+            match id {
+                4 => match Tone::parse(rule["cfg"]["tone"].as_str()?).ok()? {
+                    Tone::System(file) if missing(&sounds["system"], file) => {
+                        Some("系统提示音缺失，请改选内置提示音")
+                    }
+                    Tone::Custom(file) if missing(&sounds["custom"], file) => {
+                        Some("自定义提示音缺失，请重新导入或更换")
+                    }
+                    _ => None,
+                },
+                5 => {
+                    let file = rule["cfg"]["animation"].as_str()?.strip_prefix("custom:")?;
+                    missing(&movies["custom"], file).then_some("动画文件缺失，请重新导入或更换")
+                }
+                _ => None,
+            }
+        })
+    }
     pub fn capabilities(self) -> Value {
         let session = match self {
             Self::MacOS => "macos",
@@ -102,7 +146,95 @@ impl Desktop {
             Self::Wayland => "wayland",
             Self::Headless => "headless",
         };
-        json!({"session":session,"effectIds":self.effect_ids(),"globalShortcuts":self.shortcuts(),"customMovies":self.custom_movies()})
+        json!({
+            "session": session,
+            "effectIds": self.effect_ids(),
+            "globalShortcuts": self.shortcuts(),
+            "customMovies": self.custom_movies(),
+            "overlays": self.overlays(),
+            "notificationDuration": self.notification_duration(),
+            "loginStartup": self.login_startup(),
+            "reducedMotionSource": match self {
+                Self::MacOS | Self::Windows => "system",
+                Self::X11 => "environment",
+                Self::Wayland | Self::Headless => "none",
+            }
+        })
+    }
+}
+
+#[test]
+fn migrated_assets_are_checked_without_rewriting_the_rule() {
+    let rule = json!({"fx":[4,5],"cfg":{"tone":"system:Ping.aiff","animation":"custom:intro.mov"}});
+    let original = rule.clone();
+    let empty = json!({"system":[], "custom":[]});
+    let sounds = json!({"system":["Ping.aiff"]});
+    let movies = json!({"custom":["intro.mov"]});
+    let mac = Desktop::MacOS;
+    let cfg = json!({});
+    assert_eq!(
+        mac.compatibility_issue(&rule, &cfg, &empty, &movies),
+        Some("系统提示音缺失，请改选内置提示音")
+    );
+    assert_eq!(
+        mac.compatibility_issue(&rule, &cfg, &sounds, &empty),
+        Some("动画文件缺失，请重新导入或更换")
+    );
+    assert_eq!(mac.compatibility_issue(&rule, &cfg, &sounds, &movies), None);
+    assert_eq!(
+        mac.compatibility_issue(&rule, &cfg, &Value::Null, &Value::Null),
+        None
+    );
+    for desktop in [Desktop::Windows, Desktop::X11, Desktop::Wayland] {
+        assert_eq!(
+            desktop.compatibility_issue(&rule, &cfg, &empty, &empty),
+            desktop.rule_issue(&rule, &cfg)
+        );
+        assert_eq!(
+            desktop.compatibility_issue(
+                &rule,
+                &json!({"showAnimation":false,"showSound":false}),
+                &empty,
+                &empty
+            ),
+            None
+        );
+    }
+    assert_eq!(rule, original);
+}
+
+#[test]
+fn builtin_and_external_sounds_have_distinct_dependencies() {
+    let sounds = json!({"custom":[], "system":["bell.wav"]});
+    for (tone, missing) in [
+        ("builtin:chime", false),
+        ("custom:bell.wav", true),
+        ("system:bell.wav", false),
+    ] {
+        let rule = json!({"fx":[4],"cfg":{"tone":tone}});
+        assert_eq!(
+            Desktop::Wayland
+                .compatibility_issue(&rule, &json!({}), &sounds, &Value::Null)
+                .is_some(),
+            missing
+        );
+    }
+}
+
+#[test]
+fn capabilities_describe_support_not_user_preferences() {
+    for (desktop, source) in [
+        (Desktop::MacOS, "system"),
+        (Desktop::Windows, "system"),
+        (Desktop::X11, "environment"),
+        (Desktop::Wayland, "none"),
+        (Desktop::Headless, "none"),
+    ] {
+        let caps = desktop.capabilities();
+        assert_eq!(caps["reducedMotionSource"], source);
+        assert_eq!(caps["overlays"], desktop.effect_ids().contains(&1));
+        assert_eq!(caps["notificationDuration"], desktop == Desktop::MacOS);
+        assert_eq!(caps["loginStartup"], desktop != Desktop::Headless);
     }
 }
 

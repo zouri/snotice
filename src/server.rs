@@ -460,7 +460,12 @@ impl Instance {
             let _guard = runtime.enter();
             listener
                 .as_ref()
-                .map(|l| tokio::net::TcpListener::from_std(l.try_clone()?))
+                .map(|l| {
+                    let socket = l.try_clone()?;
+                    // Set the mode on the exact handle being registered with Tokio.
+                    socket.set_nonblocking(true)?;
+                    tokio::net::TcpListener::from_std(socket)
+                })
                 .transpose()
                 .map_err(|e| e.to_string())?
         };

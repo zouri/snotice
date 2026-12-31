@@ -1,4 +1,4 @@
-// swiftc src/platform/macos/*.swift tests/AnimationMedia.swift -o /tmp/snotice-animation-test
+// swiftc src/platform/macos/*.swift tests/macos/AnimationMedia.swift -o /tmp/snotice-animation-test
 import Foundation
 
 @main

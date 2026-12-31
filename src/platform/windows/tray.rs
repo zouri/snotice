@@ -238,6 +238,29 @@ pub async fn send(payload: Value) -> i32 {
 }
 
 #[test]
+#[ignore = "temporarily registers Ctrl+Alt+Shift+9 on a dedicated Windows desktop"]
+fn isolated_windows_registration() {
+    let tag = super::shortcut_tag(snotice_core::Shortcut::parse("Ctrl+Alt+Shift+9").unwrap())
+        .unwrap() as usize;
+    // A null HWND binds to the calling thread, so this also works on CI without Explorer.
+    let register = || unsafe { proc(null_mut(), HOTKEY, tag, 1) != 0 };
+    let release = || unsafe { proc(null_mut(), HOTKEY, tag, 0) != 0 };
+    std::thread::scope(|scope| {
+        assert!(register());
+        let conflict = scope.spawn(register).join().unwrap();
+        assert!(release());
+        assert!(!conflict);
+        scope
+            .spawn(|| {
+                assert!(register());
+                assert!(release());
+            })
+            .join()
+            .unwrap();
+    });
+}
+
+#[test]
 fn text_truncates_at_scalar_boundary() {
     let mut buf = [0; 3];
     wide("A𐐀", &mut buf);

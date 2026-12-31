@@ -6,6 +6,8 @@
 
 ## 构建与启动
 
+使用 rustup，在仓库根目录运行 Cargo。开发环境和 CI 共用 [rust-toolchain.toml](rust-toolchain.toml) 固定的 Rust、rustfmt 和 Clippy。平台能力、配置迁移和验证步骤见[跨平台开发与迁移](docs/platforms.md)。
+
 规则校验、模板、通知参数和配置文件写入属于独立的 `snotice-core`。在 macOS、Windows 或 Linux 上可用 Rust 2024 工具链运行 `cargo test --locked -p snotice-core`，不需要 GPUI 或 Xcode。Linux 桌面端另需以下依赖。
 
 ### Linux（实验）
@@ -60,7 +62,11 @@ Windows 需要 PowerShell 7 和带有 `fxc.exe` 的 Windows SDK。便携包解�
 
 打包脚本解包后运行 `--version`，不启动服务。每个归档附带同名 `.sha256` 文件。在产物目录中，macOS 可用 `shasum -a 256 -c SNotice.zip.sha256`，Linux 可用 `sha256sum -c 文件名.deb.sha256`，Windows 可用 `Get-FileHash` 对照校验。校验值用于检查文件完整性，不代表发行者签名。
 
-手动运行 GitHub Actions 的 SNotice 工作流或推送 `v*` 标签时，三平台测试通过后会生成并上传构建产物，不会自动发布 Release。
+## 自动发布
+
+将根目录 `Cargo.toml` 的应用版本设为 `X.Y.Z`，同步并提交 `Cargo.lock` 和待发布代码。推送对应的 `vX.Y.Z` 标签后，GitHub Actions 会在三端测试、打包和校验通过后，自动发布到 [GitHub Releases](https://github.com/zouri/snotice/releases)。
+
+发布附件包括 macOS Apple Silicon 的 DMG 和 ZIP、Windows x64 的安装程序和便携 ZIP、Ubuntu 24.04 amd64 的 DEB，以及每个文件的 SHA-256 和汇总清单 `SHA256SUMS`。手动运行 SNotice 工作流只预演打包，不发布。详见[发布与故障处理](docs/release.md)。
 
 ## 接口
 
@@ -76,7 +82,7 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 `GET /api/status` 和 MCP 的 `snotice_get_status` 都返回 `capabilities`。例如，原生 Wayland 会话返回：
 
 ```json
-{"session":"wayland","effectIds":[0,4],"globalShortcuts":false,"customMovies":false}
+{"session":"wayland","effectIds":[0,4],"globalShortcuts":false,"customMovies":false,"overlays":false,"notificationDuration":false,"loginStartup":true,"reducedMotionSource":"none"}
 ```
 
 `effectIds` 对应触发器的效果编号：0 系统通知、1 边缘闪光、2 全屏闪光、3 弹幕、4 提示音、5 动画。它表示当前桌面后端支持的功能，不代表用户已启用通道、系统已授权或素材存在。触发时先过滤关闭的通道，再检查剩余组合；若含不支持的效果，整组返回 501，不投递其中任何一项。
