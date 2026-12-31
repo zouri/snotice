@@ -34,14 +34,17 @@ pub async fn fire(
     // File-backed tones may live on a slow or network-mounted data directory.
     let desktop = crate::platform::desktop();
     let prepared = if payloads.iter().any(|p| {
-        p["category"] == "sound"
-            && p["soundName"]
-                .as_str()
-                .is_some_and(|id| !id.starts_with("builtin:"))
+        p["animation"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("custom:"))
+            || p["category"] == "sound"
+                && p["soundName"]
+                    .as_str()
+                    .is_some_and(|id| !id.starts_with("builtin:"))
     }) {
         match tokio::task::spawn_blocking(move || prepare(desktop, payloads)).await {
             Ok(result) => result,
-            Err(_) => return fail(500, "提示音检查失败"),
+            Err(_) => return fail(500, "媒体检查失败"),
         }
     } else {
         prepare(desktop, payloads)
@@ -65,16 +68,19 @@ async fn send_all(deliveries: Vec<Delivery>) -> u16 {
     }
     let mut code = 200;
     while let Some(result) = tasks.join_next().await {
-        code = match result {
-            Ok(200) => code,
-            Ok(403) => 403,
-            _ => 500,
-        };
+        code = code.max(delivery_code(result.unwrap_or(500)));
     }
     code
 }
 
-pub fn sample(mut rule: Value) -> Result<(), String> {
+fn delivery_code(code: i32) -> u16 {
+    match code {
+        200 | 403 | 501 | 503 => code as u16,
+        _ => 500,
+    }
+}
+
+pub fn sample(mut rule: Value, failed: impl FnOnce() + Send + 'static) -> Result<(), String> {
     rule["id"] = json!("preview");
     rule["type"] = json!(0);
     validate(&json!([rule]))?;
@@ -93,9 +99,50 @@ pub fn sample(mut rule: Value) -> Result<(), String> {
         .map_err(|_| "待处理通知过多")?;
     crate::triggers::runtime()?.spawn(async move {
         let _permit = permit;
-        send_all(deliveries).await;
+        finish_preview(deliveries, failed).await;
     });
     Ok(())
+}
+
+async fn finish_preview(deliveries: Vec<Delivery>, failed: impl FnOnce()) {
+    if send_all(deliveries).await != 200 {
+        failed();
+    }
+}
+
+#[test]
+fn preview_reports_unavailable_overlay() {
+    let mut reported = false;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(finish_preview(vec![Delivery::Overlay(json!({}))], || {
+        reported = true
+    }));
+    assert!(reported);
+    rt.block_on(finish_preview(vec![], || panic!("unexpected failure")));
+}
+
+#[test]
+fn batch_errors_are_order_independent() {
+    for codes in [[403, 500, 200], [200, 500, 403]] {
+        assert_eq!(codes.into_iter().map(delivery_code).max(), Some(500));
+    }
+    assert_eq!(delivery_code(503), 503);
+}
+
+#[test]
+fn missing_movie_rejects_mixed_batch() {
+    let name = format!("custom:{}.mov", uuid::Uuid::new_v4());
+    let batch = vec![
+        json!({"category":""}),
+        json!({"category":"animation","animation":name}),
+    ];
+    assert!(matches!(
+        prepare(crate::platform::Desktop::MacOS, batch),
+        Err((422, _))
+    ));
 }
 
 #[test]

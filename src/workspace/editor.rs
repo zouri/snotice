@@ -1334,7 +1334,10 @@ impl Settings {
     fn effect_info(&self, n: usize) -> String {
         let c = &self.data["d"]["cfg"];
         match n {
-            0 => format!("{} 秒", c["seconds"]),
+            0 if crate::platform::desktop().notification_duration() => {
+                format!("{} 秒", c["seconds"])
+            }
+            0 => "系统默认时长".into(),
             1 => format!("{} 秒 · {} px", c["edgeTime"], c["width"]),
             2 => format!("{} 秒 · {} Hz", c["fillTime"], c["fillFrequency"]),
             3 => format!("{} 秒 · {} px", c["barrageTime"], c["size"]),

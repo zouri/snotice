@@ -94,6 +94,7 @@ impl Settings {
             })
         }
         if fx.contains(&json!(4)) {
+            self.audio.loading = None;
             self.audio.library = media(json!(["list", false]))?
         }
         if fx.contains(&json!(5)) {
@@ -395,7 +396,9 @@ impl Settings {
                         ),
                 )
                 .child(self.labeled("通知标题", "/d/cfg/title"))
-                .child(self.range("seconds")),
+                .when(crate::platform::desktop().notification_duration(), |r| {
+                    r.child(self.range("seconds"))
+                }),
             1 => box_
                 .child(self.select_cfg(
                     "edgeStyle",

@@ -68,6 +68,37 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
+// Existing surfaces must keep their layers if any new display cannot be shown.
+fn activate<T>(
+    items: &[T],
+    mut set_visible: impl FnMut(&T, bool) -> Result<(), String>,
+) -> Result<(), String> {
+    for (i, item) in items.iter().enumerate() {
+        if let Err(error) = set_visible(item, true) {
+            for opened in items[..=i].iter().rev() {
+                let _ = set_visible(opened, false);
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+#[core::prelude::v1::test]
+fn second_display_failure_hides_only_new_surfaces() {
+    let mut visible = [true, false, false, false];
+    let result = activate(&[1, 2, 3], |&i, show| {
+        visible[i] = show;
+        if show && i == 2 {
+            Err("failed".into())
+        } else {
+            Ok(())
+        }
+    });
+    assert!(result.is_err());
+    assert_eq!(visible, [true, false, false, false]);
+}
+
 fn show(
     windows: &mut HashMap<DisplayId, WindowHandle<Surface>>,
     data: Value,
@@ -124,6 +155,29 @@ fn show(
             .map_err(|e| e.to_string())??;
         targets.push((id, handle, layer));
     }
+    let mut inactive = Vec::new();
+    for (id, handle, _) in &targets {
+        if handle
+            .read(cx)
+            .map_err(|e| e.to_string())?
+            .layers
+            .is_empty()
+        {
+            inactive.push((*id, *handle));
+        }
+    }
+    activate(&inactive, |&(id, handle), visible| {
+        handle
+            .update(cx, |_, w, _| {
+                if visible {
+                    platform::show_overlay(w, id.into())
+                } else {
+                    platform::hide_overlay(w);
+                    Ok(())
+                }
+            })
+            .map_err(|e| e.to_string())?
+    })?;
     let channel = targets[0].2.timeline.channel;
     // A replacement can target a different monitor; leave unrelated channels alone.
     for (id, w) in windows.iter() {
@@ -139,21 +193,17 @@ fn show(
         }
     }
     let now = Instant::now();
-    for (id, handle, mut layer) in targets {
+    for (_, handle, mut layer) in targets {
         layer.start = now;
         handle
             .update(cx, |s, w, cx| {
-                if s.layers.is_empty() {
-                    platform::show_overlay(w, id.into())?;
-                }
                 s.retain(w, |l| l.timeline.channel != channel);
                 s.layers.push(Rc::new(layer));
                 s.layers.sort_by_key(|l| l.timeline.channel as u8);
                 s.schedule(w, cx);
                 cx.notify();
-                Ok::<(), String>(())
             })
-            .map_err(|e| e.to_string())??;
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }

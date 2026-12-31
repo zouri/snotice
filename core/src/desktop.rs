@@ -35,6 +35,9 @@ impl Desktop {
     pub fn shortcuts(self) -> bool {
         matches!(self, Self::MacOS | Self::Windows | Self::X11)
     }
+    pub fn notification_duration(self) -> bool {
+        self == Self::MacOS
+    }
     pub fn custom_movies(self) -> bool {
         self == Self::MacOS
     }
@@ -99,6 +102,14 @@ impl Desktop {
             Self::Headless => "headless",
         };
         json!({"session":session,"effectIds":self.effect_ids(),"globalShortcuts":self.shortcuts(),"customMovies":self.custom_movies()})
+    }
+}
+
+#[test]
+fn only_macos_schedules_notification_removal() {
+    assert!(Desktop::MacOS.notification_duration());
+    for desktop in [Desktop::Windows, Desktop::X11, Desktop::Wayland] {
+        assert!(!desktop.notification_duration());
     }
 }
 

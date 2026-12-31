@@ -21,6 +21,32 @@ mod prefs;
 mod workspace;
 use workspace::Settings;
 
+fn resident_lock(path: &std::path::Path) -> Result<std::fs::File, String> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(path.with_added_extension("lock"))
+        .map_err(|e| e.to_string())?;
+    file.try_lock()
+        .map_err(|e| format!("无法锁定配置，SNotice 可能已在运行: {e}"))?;
+    Ok(file)
+}
+
+#[core::prelude::v1::test]
+fn resident_lock_survives_config_replacement() {
+    let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let guard = resident_lock(&path).unwrap();
+    snotice_core::storage::write(&path, &serde_json::json!({})).unwrap();
+    assert!(resident_lock(&path).is_err());
+    drop(guard);
+    drop(resident_lock(&path).unwrap());
+    std::fs::remove_file(path.with_added_extension("lock")).unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
 fn main() {
     // Package verification must not start GPUI, register a tray or bind a port.
     if std::env::args_os()
@@ -30,12 +56,21 @@ fn main() {
         println!("SNotice {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    let child = std::env::args_os().any(|a| a == "--panel-child");
+    let _resident = (!child).then(|| {
+        snotice_core::storage::config_path()
+            .and_then(|p| resident_lock(&p))
+            .unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(1);
+            })
+    });
     Application::new()
         .with_assets(workspace::Assets)
         .run(move |cx| {
             let (tx, rx) = async_channel::unbounded();
             EVENTS.set(tx).unwrap();
-            let child = std::env::args().any(|a| a == "--panel-child");
+
             let startup = if child {
                 panel::connect()
             } else {
@@ -154,6 +189,16 @@ fn main() {
                                 );
                             }
                             12 if !child => panel_process.refresh_status(),
+                            20 if child => {
+                                if let Some(handle) = settings {
+                                    let _ = handle.update(cx, |root, _, cx| {
+                                        Settings::view(root).update(cx, |s, cx| {
+                                            s.note("预览投递失败，请检查通知权限、媒体文件和设备");
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                            }
                             4 => cx.quit(),
                             256.. if !child => hotkeys::fire(tag),
                             _ => {}

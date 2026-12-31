@@ -565,7 +565,7 @@ impl Settings {
                     _ if key == "/form/rename" && s.page == Page::Library(MediaTab::Animations) => {
                         s.rename_animation()
                     }
-                    _ if key == "/form/rename" => s.rename_sound(),
+                    _ if key == "/form/rename" => s.rename_sound(cx),
                     _ => return,
                 };
                 if let Err(e) = result

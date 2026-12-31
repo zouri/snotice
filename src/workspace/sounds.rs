@@ -5,6 +5,7 @@ use snotice_core::tones::{Builtin, DEFAULT_TONE};
 #[derive(Default)]
 pub(super) struct Audio {
     pub library: Value,
+    pub loading: Option<Task<()>>,
     pub pending: Option<Instant>,
     pub duration: f64,
     playing: String,
@@ -17,6 +18,28 @@ pub(super) struct Audio {
     offset: f64,
     pan: bool,
     follow: bool,
+}
+fn import_matches(page: &Page, draft: u64, current: Option<u64>) -> bool {
+    matches!(page, Page::Edit(_)) && current == Some(draft)
+}
+#[core::prelude::v1::test]
+fn sound_import_is_bound_to_the_original_draft() {
+    assert!(import_matches(&Page::Edit(None), 1, Some(1)));
+    assert!(!import_matches(&Page::Edit(None), 1, Some(2)));
+    assert!(!import_matches(&Page::List, 1, Some(1)));
+    assert!(!import_matches(&Page::Edit(None), 1, None));
+}
+fn duration_label(value: &Value, loading: bool) -> String {
+    value
+        .as_f64()
+        .map(time)
+        .unwrap_or_else(|| if loading { "读取中…" } else { "不可用" }.into())
+}
+#[core::prelude::v1::test]
+fn pending_duration_is_not_zero() {
+    assert_eq!(duration_label(&Value::Null, true), "读取中…");
+    assert_eq!(duration_label(&Value::Null, false), "不可用");
+    assert_eq!(duration_label(&json!(1.5), false), "0:01.500");
 }
 fn time(n: f64) -> String {
     format!("{}:{:06.3}", n as u64 / 60, n % 60.)
@@ -142,19 +165,25 @@ impl Settings {
             .child(
                 u.button("导入音频…", |s, _, cx| {
                     s.audio.pending = None;
+                    let draft = s.inputs["/d/name"].entity_id().as_u64();
                     let rx = pick(MediaTab::Sounds, None);
                     cx.spawn(async move |weak, cx| {
                         let Ok((success, file)) = rx.recv().await else {
                             return;
                         };
                         let _ = weak.update(cx, |s, cx| {
-                            if !matches!(s.page, Page::Edit(_)) {
+                            if !import_matches(
+                                &s.page,
+                                draft,
+                                s.inputs.get("/d/name").map(|i| i.entity_id().as_u64()),
+                            ) {
                                 return;
                             }
                             if success {
                                 s.data["d"]["cfg"]["tone"] = json!(format!("custom:{file}"));
                                 match media(json!(["list", false])) {
                                     Ok(library) => {
+                                        s.audio.loading = None;
                                         s.audio.library = library;
                                         if let Err(e) = s.listen() {
                                             s.note(e)
@@ -174,28 +203,49 @@ impl Settings {
                 .bg(u.bg()),
             )
             .child(
-                u.button("管理", |s, _, _| {
+                u.button("管理", |s, _, cx| {
                     s.audio.pending = None;
                     panel::ask(json!(["preview-tone", null]))?;
-                    s.audio.library = media(json!(["list", true]))?;
+                    s.refresh_library(cx)?;
                     s.modal = Some(Modal::Sounds);
                     Ok(())
                 })
                 .bg(u.bg()),
             )
     }
-    fn refresh_library(&mut self) -> Done {
+    pub(super) fn refresh_library(&mut self, cx: &mut Cx) -> Done {
         self.stop_audio();
-        self.audio.library = media(json!(["list", true]))?;
+        self.audio.loading = None;
+        self.audio.library = media(json!(["list", false]))?;
+        if arr(&self.audio.library["custom"]).is_empty() {
+            return Ok(());
+        }
+        self.audio.loading = Some(cx.spawn(async move |weak, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async { media(json!(["list", true])) })
+                .await;
+            let _ = weak.update(cx, |s, cx| {
+                s.audio.loading = None;
+                match result {
+                    Ok(mut details) => {
+                        s.audio.library["durations"] = details["durations"].take();
+                        s.audio.library["clips"] = details["clips"].take();
+                    }
+                    Err(e) => s.note(e),
+                }
+                cx.notify();
+            });
+        }));
         Ok(())
     }
-    pub(super) fn rename_sound(&mut self) -> Done {
+    pub(super) fn rename_sound(&mut self, cx: &mut Cx) -> Done {
         media(json!([
             "rename",
             self.audio.rename,
             self.data["form"]["rename"]
         ]))?;
-        self.refresh_library()
+        self.refresh_library(cx)
     }
     fn remove_sound(&mut self, f: &str) -> Done {
         let tone = format!("custom:{f}");
@@ -210,12 +260,12 @@ impl Settings {
                 "将“{}”移到回收站？原始音频文件不会被删除。",
                 strv(&self.audio.library["names"][&f])
             ),
-            move |s, _, _| {
+            move |s, _, cx| {
                 media(json!(["delete", f]))?;
                 if s.data["d"]["cfg"]["tone"] == tone {
                     s.data["d"]["cfg"]["tone"] = json!(DEFAULT_TONE)
                 }
-                s.refresh_library()
+                s.refresh_library(cx)
             },
         );
         Ok(())
@@ -279,7 +329,7 @@ impl Settings {
                             s.stop_audio();
                             Ok(())
                         }))
-                        .child(u.primary("保存", |s, _, _| s.rename_sound())),
+                        .child(u.primary("保存", |s, _, cx| s.rename_sound(cx))),
                 );
                 continue;
             }
@@ -302,7 +352,7 @@ impl Settings {
                     .text_color(u.accent()),
                 )
                 .child(info)
-                .child(u.small(time(lib["durations"][f].as_f64().unwrap_or_default())));
+                .child(u.small(duration_label(&lib["durations"][f], a.loading.is_some())));
             if a.trim != f {
                 let mut actions = opts(&[("rename", "重命名")]);
                 if standalone {
@@ -312,7 +362,11 @@ impl Settings {
                     actions.push(("asset-delete".into(), "删除提示音…".into()));
                 }
                 line = line
-                    .child(u.button("裁剪", move |s, w, cx| s.begin_trim(trim.clone(), w, cx)))
+                    .when(a.loading.is_none(), |line| {
+                        line.child(
+                            u.button("裁剪", move |s, w, cx| s.begin_trim(trim.clone(), w, cx)),
+                        )
+                    })
                     .child(
                         u.more(actions, move |s, action, w, cx| match action.as_str() {
                             "reveal" => media(json!(["reveal", file])).map(|_| ()),
@@ -643,11 +697,11 @@ impl Settings {
                     s.stop_audio();
                     Ok(())
                 }))
-                .child(u.primary("保存裁剪", |s, _, _| {
+                .child(u.primary("保存裁剪", |s, _, cx| {
                     let clip = s.valid_clip()?;
                     s.stop_playback();
                     media(json!(["trim", s.audio.trim, clip]))?;
-                    s.refresh_library()
+                    s.refresh_library(cx)
                 })),
         )
     }

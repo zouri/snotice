@@ -36,8 +36,7 @@ pub(super) fn references<'a>(hooks: &'a Value, key: &str, id: &str) -> Vec<&'a s
 impl Settings {
     pub(super) fn load_library(&mut self, tab: MediaTab, cx: &mut Cx) -> Done {
         if tab == MediaTab::Sounds {
-            self.audio.library = media(json!(["list", true]))?;
-            return Ok(());
+            return self.refresh_library(cx);
         }
         self.animations = media(json!(["animation-files"]))?;
         let ids: Vec<_> = arr(&self.animations["custom"])

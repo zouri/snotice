@@ -14,7 +14,20 @@ pub enum Delivery {
 impl Delivery {
     pub fn prepare(desktop: Desktop, payload: Value) -> Result<Self, (u16, String)> {
         match desktop.route(&payload).map_err(|e| (501, e.to_owned()))? {
-            Route::Native => Ok(Self::Native(payload)),
+            Route::Native => {
+                if payload["category"] == "animation"
+                    && let Some(file) = payload["animation"]
+                        .as_str()
+                        .and_then(|s| s.strip_prefix("custom:"))
+                    && !crate::media::root("Effects")
+                        .map_err(|e| (422, e))?
+                        .join(file)
+                        .is_file()
+                {
+                    return Err((422, format!("动画文件缺失: {file}")));
+                }
+                Ok(Self::Native(payload))
+            }
             Route::Overlay => Ok(Self::Overlay(payload)),
             Route::Audio => {
                 let id = payload["soundName"]

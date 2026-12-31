@@ -459,7 +459,7 @@ impl Settings {
         }
         Ok(())
     }
-    fn note(&mut self, msg: impl Into<String>) {
+    pub(crate) fn note(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), Instant::now()))
     }
     fn check(

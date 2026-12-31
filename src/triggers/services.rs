@@ -261,6 +261,31 @@ fn matches(rule: &Value, id: &str, topic: &str) -> bool {
                 .is_some_and(|filter| rumqttc::matches(topic, filter)))
 }
 
+fn current_rule<'a>(live: &'a Value, original: &Value, id: &str, topic: &str) -> Option<&'a Value> {
+    if live["showNotifications"] == false {
+        return None;
+    }
+    let rule = live["hooks"]
+        .as_array()?
+        .iter()
+        .find(|r| r["id"] == original["id"])?;
+    if !matches(rule, id, topic) {
+        return None;
+    }
+    let services = &live["services"];
+    let enabled = if id == "builtin" {
+        services["broker"]["on"] == true
+    } else {
+        let key = if rule["type"] == 1 {
+            "groups"
+        } else {
+            "remotes"
+        };
+        entries(services, key).any(|s| s["id"] == id && s["enabled"] == true)
+    };
+    enabled.then_some(rule)
+}
+
 pub(super) fn dispatch(id: &str, method: &'static str, peer: String, path: String, data: &[u8]) {
     let start = Instant::now();
     let config = prefs::current();
@@ -273,7 +298,11 @@ pub(super) fn dispatch(id: &str, method: &'static str, peer: String, path: Strin
             .flatten()
             .filter(|r| matches(r, &id, &path))
         {
-            let code = hooks::fire(rule, &body, &config, &super::PENDING).await.0;
+            let live = prefs::current();
+            let Some(rule) = current_rule(&live, rule, &id, &path) else {
+                continue;
+            };
+            let code = hooks::fire(rule, &body, &live, &super::PENDING).await.0;
             prefs::record(prefs::RequestLog {
                 http: None,
                 time: chrono::Local::now().format("%H:%M:%S").to_string(),
@@ -294,6 +323,24 @@ mod tests {
     use rumqttc::{Client, Event, Incoming, MqttOptions, QoS};
     use std::{net::TcpListener, time::Duration};
 
+    #[test]
+    fn pending_batch_rechecks_rules_and_service() {
+        let rule = json!({"id":"a","type":2,"builtin":true,"enabled":true,"rule":"x"});
+        let mut live = json!({"hooks":[rule],"services":{"broker":{"on":true}}});
+        assert!(current_rule(&live, &rule, "builtin", "x").is_some());
+        for path in [
+            "/showNotifications",
+            "/hooks/0/enabled",
+            "/services/broker/on",
+        ] {
+            live["showNotifications"] = json!(true);
+            let mut changed = live.clone();
+            *changed.pointer_mut(path).unwrap() = json!(false);
+            assert!(current_rule(&changed, &rule, "builtin", "x").is_none());
+        }
+        live["hooks"] = json!([]);
+        assert!(current_rule(&live, &rule, "builtin", "x").is_none());
+    }
     #[test]
     fn references_and_filters() {
         let mut services = defaults();

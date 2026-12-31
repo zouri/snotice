@@ -38,10 +38,29 @@ pub fn connect() -> Result<(), String> {
 
 pub fn ask(request: Value) -> Result<Value, String> {
     let rx = REPLIES.get().unwrap().lock().unwrap();
-    writeln!(io::stdout().lock(), "{request}").map_err(|e| e.to_string())?;
-    let Ok(reply) = rx.recv_timeout(Duration::from_secs(3)) else {
-        command(4);
-        return Err("主进程连接中断".into());
+    let id = uuid::Uuid::new_v4().to_string();
+    let timeout = if request[0] == "preview-tone" { 8 } else { 3 };
+    writeln!(
+        io::stdout().lock(),
+        "{}",
+        json!({"id":id,"request":request})
+    )
+    .map_err(|e| e.to_string())?;
+    wait_reply(&rx, &id, Duration::from_secs(timeout))
+}
+
+fn wait_reply(rx: &mpsc::Receiver<Value>, id: &str, timeout: Duration) -> Result<Value, String> {
+    let start = std::time::Instant::now();
+    let reply = loop {
+        let msg = rx
+            .recv_timeout(timeout.saturating_sub(start.elapsed()))
+            .map_err(|e| match e {
+                mpsc::RecvTimeoutError::Timeout => "请求超时，请检查操作结果",
+                mpsc::RecvTimeoutError::Disconnected => "主进程连接中断",
+            })?;
+        if msg["id"] == id {
+            break msg;
+        }
     };
     if let Some(error) = reply["error"].as_str() {
         Err(error.into())
@@ -181,7 +200,11 @@ pub fn can_save(key: &str) -> bool {
     )
 }
 
-fn respond(request: Value) -> Value {
+fn refreshes_tray(key: &str) -> bool {
+    matches!(key, "showNotifications" | "showSound")
+}
+
+fn respond_to(request: Value, events: &mpsc::Sender<Event>) -> Value {
     let value = match request[0].as_str() {
         Some("quit") => {
             // The child exits on pipe EOF when the resident app shuts down.
@@ -222,7 +245,7 @@ fn respond(request: Value) -> Value {
                 )
             }) {
                 Ok(duration) => json!(duration),
-                Err(e) => json!({"error":e}),
+                Err(e) => return json!({"error":e}),
             }
         }
         Some("stop") => {
@@ -231,7 +254,12 @@ fn respond(request: Value) -> Value {
             Value::Null
         }
         Some("sample") if request[1].is_object() => {
-            match crate::hooks::sample(request[1].clone()) {
+            match crate::hooks::sample(request[1].clone(), {
+                let events = events.clone();
+                move || {
+                    let _ = events.send(Event::Tag(20));
+                }
+            }) {
                 Ok(()) => Value::Null,
                 Err(e) => return json!({"error":e}),
             }
@@ -285,7 +313,7 @@ fn respond(request: Value) -> Value {
             if let Err(e) = result {
                 return json!({"error":e});
             }
-            if key == "showNotifications" {
+            if refreshes_tray(key) {
                 command(18);
             }
             prefs::current()
@@ -326,6 +354,7 @@ impl Panel {
         let (tx, rx) = mpsc::channel();
         tx.send(Event::Tag(tag)).unwrap();
         self.0 = Some(tx.clone());
+        let events = tx.clone();
         thread::spawn(move || {
             for line in io::BufReader::new(output).lines().map_while(Result::ok) {
                 if let Ok(v) = serde_json::from_str(&line)
@@ -340,7 +369,11 @@ impl Panel {
             for event in rx {
                 let response = match event {
                     Event::Tag(t) => json!({"tag":t}),
-                    Event::Request(v) => respond(v),
+                    Event::Request(mut v) => {
+                        let mut reply = respond_to(v["request"].take(), &events);
+                        reply["id"] = v["id"].take();
+                        reply
+                    }
                     Event::End => break,
                 };
                 if writeln!(input, "{response}").is_err() {
@@ -375,7 +408,31 @@ impl Panel {
 mod tests {
     use super::*;
     #[test]
+    fn late_reply_cannot_satisfy_next_request() {
+        let (tx, rx) = mpsc::channel();
+        assert!(wait_reply(&rx, "a", Duration::ZERO).is_err());
+        for id in ["a", "b"] {
+            tx.send(json!({"id":id,"value":id})).unwrap();
+        }
+        assert_eq!(wait_reply(&rx, "b", Duration::from_secs(1)).unwrap(), "b");
+    }
+    #[test]
+    fn playback_failure_is_not_a_duration() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(json!({"id":"tone","error":"无法播放"})).unwrap();
+        assert_eq!(
+            wait_reply(&rx, "tone", Duration::from_secs(1)).unwrap_err(),
+            "无法播放"
+        );
+    }
+    #[test]
+    fn both_tray_toggles_refresh() {
+        assert!(refreshes_tray("showSound") && refreshes_tray("showNotifications"));
+        assert!(!refreshes_tray("appearance"));
+    }
+    #[test]
     fn private_messages() {
+        let respond = |v| respond_to(v, &mpsc::channel().0);
         assert!(respond(json!(["save", "allow", "0.0.0.0/0"]))["error"].is_string());
         assert!(respond(json!(["save", "bind", "0.0.0.0:1"]))["error"].is_string());
         for key in ["mqtt", "multicast", "defaultFlashDuration", "soundName"] {

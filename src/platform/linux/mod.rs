@@ -29,14 +29,39 @@ pub fn configure_multicast(socket: &socket2::Socket) -> std::io::Result<()> {
 pub fn reduce_motion() -> bool {
     std::env::var_os("SNOTICE_REDUCE_MOTION").is_some_and(|v| v == "1")
 }
+// HTTP and MQTT workers can each retire their runtime between notifications.
+async fn notification_bus() -> zbus::Result<zbus::Connection> {
+    zbus::Connection::session().await
+}
+
+#[test]
+#[ignore = "requires dbus-run-session"]
+fn isolated_notification_bus_survives_runtime_change() {
+    let connect = || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let bus = notification_bus().await.unwrap();
+            let proxy = zbus::fdo::DBusProxy::new(&bus).await.unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(3), proxy.get_id())
+                .await
+                .unwrap()
+                .unwrap();
+            bus.unique_name().unwrap().to_string()
+        })
+    };
+    assert_ne!(connect(), connect());
+}
+
 pub async fn send(payload: Value) -> i32 {
     if payload["category"] != "" {
         return 501;
     }
-    use zbus::{Connection, zvariant::Value as Variant};
-    static BUS: tokio::sync::OnceCell<Connection> = tokio::sync::OnceCell::const_new();
+    use zbus::zvariant::Value as Variant;
     let notify = async {
-        let bus = BUS.get_or_try_init(Connection::session).await?;
+        let bus = notification_bus().await?;
         let title = payload["title"].as_str().unwrap_or("SNotice");
         let body = payload["message"]
             .as_str()

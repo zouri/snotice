@@ -405,15 +405,7 @@ pub fn start() -> Result<(), String> {
     crate::prefs::init(path, saved, service.config.clone());
     crate::triggers::start(&service.config);
     let (tx, rx) = async_channel::unbounded::<Replacement>();
-    let initial = Instance {
-        runtime,
-        listener: listener
-            .as_ref()
-            .map(TcpListener::try_clone)
-            .transpose()
-            .map_err(|e| e.to_string())?,
-        service,
-    };
+    let initial = Instance::prepare(runtime, &listener, service)?;
     std::thread::Builder::new()
         .name("snotice-http".into())
         .spawn(move || {
@@ -426,8 +418,6 @@ pub fn start() -> Result<(), String> {
                 } = instance;
                 let next = runtime.block_on(async {
                     if let Some(listener) = listener {
-                        let listener = tokio::net::TcpListener::from_std(listener)
-                            .expect("listener registration");
                         let app = Router::new().fallback(handle).with_state(Arc::new(service));
                         tokio::spawn(async move {
                             axum::serve(
@@ -438,13 +428,12 @@ pub fn start() -> Result<(), String> {
                             .expect("HTTP service failed");
                         });
                     }
-                    rx.recv().await
+                    next_instance(&rx).await
                 });
                 // Drop existing keep-alive connections when the allow list changes.
-                drop(runtime);
-                let Ok((replacement, ack)) = next else { break };
+                runtime.shutdown_background();
+                let Some(replacement) = next else { break };
                 instance = replacement;
-                let _ = ack.send(());
             }
         })
         .map_err(|e| e.to_string())?;
@@ -458,13 +447,90 @@ pub fn start() -> Result<(), String> {
 
 struct Instance {
     runtime: tokio::runtime::Runtime,
-    listener: Option<TcpListener>,
+    listener: Option<tokio::net::TcpListener>,
     service: Service,
 }
-type Replacement = (Instance, std::sync::mpsc::Sender<()>);
+impl Instance {
+    fn prepare(
+        runtime: tokio::runtime::Runtime,
+        listener: &Option<TcpListener>,
+        service: Service,
+    ) -> Result<Self, String> {
+        let listener = {
+            let _guard = runtime.enter();
+            listener
+                .as_ref()
+                .map(|l| tokio::net::TcpListener::from_std(l.try_clone()?))
+                .transpose()
+                .map_err(|e| e.to_string())?
+        };
+        Ok(Self {
+            runtime,
+            listener,
+            service,
+        })
+    }
+}
+type Replacement = (
+    Instance,
+    std::sync::mpsc::SyncSender<tokio::sync::oneshot::Sender<()>>,
+);
+
+// Keep serving on the old runtime until the caller has persisted the change.
+async fn next_instance(rx: &async_channel::Receiver<Replacement>) -> Option<Instance> {
+    while let Ok((candidate, ready)) = rx.recv().await {
+        let (commit, decision) = tokio::sync::oneshot::channel();
+        if ready.send(commit).is_ok() && decision.await.is_ok() {
+            return Some(candidate);
+        }
+        candidate.runtime.shutdown_background();
+    }
+    None
+}
+
+fn switch(
+    tx: &async_channel::Sender<Replacement>,
+    instance: Instance,
+    save: impl FnOnce() -> Result<Value, String>,
+) -> Result<Value, String> {
+    let (ready, response) = std::sync::mpsc::sync_channel(0);
+    tx.try_send((instance, ready))
+        .map_err(|_| "服务线程已退出")?;
+    let commit = response
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .map_err(|_| "服务切换失败")?;
+    let config = save()?;
+    commit.send(()).map_err(|_| "服务线程已退出")?;
+    Ok(config)
+}
 type Controller = (Option<TcpListener>, async_channel::Sender<Replacement>);
 static HTTP: std::sync::OnceLock<std::sync::Mutex<Controller>> = std::sync::OnceLock::new();
 
+#[test]
+fn failed_save_keeps_http_worker_available() {
+    let candidate = || {
+        Instance::prepare(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+            &None,
+            Service::new(8123, vec![]),
+        )
+        .unwrap()
+    };
+    let (tx, rx) = async_channel::unbounded();
+    let worker = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(next_instance(&rx)).unwrap()
+    });
+    assert!(switch(&tx, candidate(), || Err("write failed".into())).is_err());
+    assert_eq!(switch(&tx, candidate(), || Ok(json!(true))).unwrap(), true);
+    drop(worker.join().unwrap());
+    assert!(switch(&tx, candidate(), || panic!("saved after worker exit")).is_err());
+}
 fn saved_http_enabled() -> bool {
     crate::prefs::current()["httpOn"] != false
 }
@@ -502,30 +568,22 @@ fn replace(bind: &str, allow: &str, toggle: Option<bool>) -> Result<Value, Strin
     if let Some(l) = &listener {
         l.set_nonblocking(true).map_err(|e| e.to_string())?;
     }
-    let instance = Instance {
-        listener: listener
-            .as_ref()
-            .map(TcpListener::try_clone)
-            .transpose()
-            .map_err(|e| e.to_string())?,
-        runtime: tokio::runtime::Builder::new_current_thread()
+    let instance = Instance::prepare(
+        tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?,
-        service: Service::new(addr.port(), allowed),
-    };
-    let config = if let Some(on) = toggle {
-        crate::prefs::set("httpOn", json!(on))?;
-        crate::prefs::current()
-    } else {
-        crate::prefs::update_network(&addr.to_string(), allow)?
-    };
-    let (ack, done) = std::sync::mpsc::channel();
-    controller
-        .1
-        .send_blocking((instance, ack))
-        .map_err(|_| "服务线程已退出")?;
-    done.recv().map_err(|_| "服务切换失败")?;
+        &listener,
+        Service::new(addr.port(), allowed),
+    )?;
+    let config = switch(&controller.1, instance, || {
+        if let Some(on) = toggle {
+            crate::prefs::set("httpOn", json!(on))?;
+            Ok(crate::prefs::current())
+        } else {
+            crate::prefs::update_network(&addr.to_string(), allow)
+        }
+    })?;
     controller.0 = listener;
     Ok(config)
 }

@@ -29,10 +29,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libssl-dev libfontconfig1-dev libwayland-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libvulkan-dev xvfb xauth
+          sudo apt-get install -y libasound2-dev libssl-dev libfontconfig1-dev libwayland-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libvulkan-dev xvfb xauth dbus-daemon
       - run: cargo +stable fmt --all --check
       - run: cargo +stable test --locked -p snotice
       - run: cargo +stable clippy --locked -p snotice --all-targets --no-deps -- -D warnings
+      - name: Check notification connections across runtime changes
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- cargo +stable test --locked -p snotice isolated_notification_bus -- --ignored
       - name: Check X11 shortcut conflicts on an isolated display
         if: runner.os == 'Linux'
         run: xvfb-run -a cargo +stable test --locked -p snotice isolated_x11_registration -- --ignored

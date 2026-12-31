@@ -13,7 +13,7 @@ use std::{
 };
 
 const LIMIT: u64 = 20 * 1024 * 1024;
-fn root(folder: &str) -> Result<PathBuf, String> {
+pub(crate) fn root(folder: &str) -> Result<PathBuf, String> {
     Ok(dirs::data_local_dir()
         .ok_or("找不到应用数据目录")?
         .join("net.zouri.snotice")
