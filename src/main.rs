@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod agent;
 #[cfg(not(target_os = "macos"))]
 mod effects;
 mod hooks;
@@ -103,11 +104,17 @@ fn resident_command(panel: &mut panel::Panel, tag: i32) -> bool {
 }
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    if mode.as_deref() == Some("agent-hook".as_ref()) {
+        // Errors leave stdout empty so Codex retains its native approval flow.
+        if let Err(error) = agent::run(args) {
+            eprintln!("SNotice agent-hook: {error}");
+        }
+        return;
+    }
     // Package verification must not start GPUI, register a tray or bind a port.
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--version")
-    {
+    if mode.is_some_and(|arg| arg == "--version") {
         println!("SNotice {}", env!("CARGO_PKG_VERSION"));
         return;
     }

@@ -23,6 +23,10 @@
 
 ## 父进程
 
+- `src/server/codex.rs` 仅从无 Origin 的回环请求读取 Codex 事件元数据。HTTP 实例最多维护 64 个待投递分组，按触发器、通知字段、来源和事件隔离。固定窗口结束后重新读取父进程配置，经 `hooks::fire_batch` 投递。聚合只在内存中生效，重启 HTTP 服务时未投递的分组不持久化。macOS 在主队列查询前台应用；系统通知仅携带激活标志，点击后按固定的 bundle ID 打开 Codex App。
+
+- Codex Hooks：设置子进程通过 `panel.rs` 的 `codex` 请求查询、接入或移除用户级 Hooks。常驻父进程在 `src/agent/integration.rs` 备份并原子更新文件，使用现有触发器保存流程。Codex 运行的 `agent-hook codex` 在锁定配置及初始化桌面之前分流，通知通过回环 HTTP 交给父进程投递。
+
 - `src/main.rs` 在初始化 GPUI 前分流 macOS 父进程。`src/platform/macos/resident.rs` 运行 AppKit 的 NSApplication，启动完成后创建菜单栏并启动服务。菜单、快捷键和 IPC 命令异步投递到主队列，由 `resident_command` 处理。Windows 和 Linux 父进程仍由 GPUI 主线程执行相同的命令。macOS 只有 `--panel-child` 初始化 GPUI，父子进程仍共用同一可执行文件。
 - macOS 常驻对照测试：`python3 tests/macos/resident_bench.py before/SNotice.app after/SNotice.app`。每次使用临时配置和独立回环端口，不打开设置。计时从创建进程前到读完首次成功的 `/api/status` 响应，不代表菜单首次可点击时间。两版各预热一次，再按 ABBA 顺序重复四组，比较就绪后 3 秒的 RSS 和物理内存占用中位数，最后各独立运行一次复测 30 秒空闲占用。
 - src/server.rs 在专用线程运行 Tokio 和 Axum，负责访问控制、REST 和 MCP。通知参数由核心校验，实际投递交给平台层。

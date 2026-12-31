@@ -43,6 +43,7 @@ thread_local! {
 
 pub fn install() -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("菜单栏必须在主线程创建")?;
+    unsafe { super::native::setup_notifications() };
     let target: Retained<Target> = unsafe { msg_send![Target::alloc(mtm), init] };
     let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
     if let Some(button) = status.button(mtm)

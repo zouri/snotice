@@ -16,6 +16,7 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+mod codex;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +29,7 @@ struct Service {
     port: u16,
     allowed: Vec<IpNet>,
     pending: Semaphore,
+    codex: codex::Groups,
 }
 fn now() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -89,6 +91,7 @@ impl Service {
             clock: Instant::now(),
             tools: Value::Array(tools),
             pending: Semaphore::new(16),
+            codex: Default::default(),
         }
     }
     fn status(&self) -> Value {
@@ -300,6 +303,7 @@ async fn dispatch(service: Arc<Service>, peer: SocketAddr, req: Request) -> Resp
         (Method::OPTIONS, "/api/status" | "/api/mcp") => StatusCode::NO_CONTENT.into_response(),
         (Method::OPTIONS, _) if hook.is_some() => StatusCode::NO_CONTENT.into_response(),
         (Method::POST, path) if path == "/api/mcp" || hook.is_some() => {
+            let agent = codex::Event::from_request(&req, ip);
             let bytes = match tokio::time::timeout(
                 Duration::from_secs(5),
                 to_bytes(req.into_body(), 65536),
@@ -324,6 +328,9 @@ async fn dispatch(service: Arc<Service>, peer: SocketAddr, req: Request) -> Resp
                 else {
                     return response(404, failure("Trigger not found"));
                 };
+                if let Some(event) = agent {
+                    return event.route(&service, rule, body, &config).await;
+                }
                 let (code, result) =
                     crate::hooks::fire(rule, &body, &config, &service.pending).await;
                 response(code, result)
@@ -357,16 +364,23 @@ async fn dispatch(service: Arc<Service>, peer: SocketAddr, req: Request) -> Resp
     reply
 }
 
-pub fn start() -> Result<(), String> {
-    let env = |key, default: &str| match std::env::var(key) {
+fn env(key: &str, default: &str) -> Result<String, String> {
+    match std::env::var(key) {
         Ok(v) => Ok(v),
         Err(std::env::VarError::NotPresent) => Ok(default.to_owned()),
         Err(e) => Err(e.to_string()),
-    };
-    let (path, saved) = crate::prefs::load()?;
-    let addr: SocketAddr = env("SNOTICE_BIND", saved["bind"].as_str().unwrap())?
+    }
+}
+
+pub fn bind_address(saved: &Value) -> Result<SocketAddr, String> {
+    env("SNOTICE_BIND", saved["bind"].as_str().unwrap())?
         .parse()
-        .map_err(|_| "Invalid SNOTICE_BIND")?;
+        .map_err(|_| "Invalid SNOTICE_BIND".into())
+}
+
+pub fn start() -> Result<(), String> {
+    let (path, saved) = crate::prefs::load()?;
+    let addr = bind_address(&saved)?;
     let allow = env("SNOTICE_ALLOW", saved["allow"].as_str().unwrap())?;
     let allowed = rules(&allow)?;
     let listener = if saved["httpOn"] == false {

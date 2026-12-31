@@ -24,6 +24,7 @@ import QuartzCore
 import UserNotifications
 
 private struct Notice: Decodable {
+  let activateCodex: Bool?
   let title, message, category: String
   let flashColor, barrageColor, barrageLane: String?
   let barrageBackground: String?
@@ -53,8 +54,42 @@ private struct Notice: Decodable {
   }
 }
 
+@_cdecl("setup_notifications")
+func setupNotifications() {
+  if Bundle.main.bundleIdentifier != nil {
+    UNUserNotificationCenter.current().delegate = Notifications.shared
+  }
+}
+
+@_cdecl("codex_active")
+func codexActive(_ host: UnsafePointer<CChar>) -> Int32 {
+  NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.lowercased() == String(cString: host) ? 1 : 0
+}
+
 private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
   static let shared = Notifications()
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void) {
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+          response.notification.request.content.userInfo["activateCodex"] as? Bool == true
+    else { completionHandler(); return }
+    DispatchQueue.main.async {
+      let workspace = NSWorkspace.shared
+      guard let app = workspace.urlForApplication(withBundleIdentifier: "com.openai.codex") else {
+        NSLog("SNotice: Codex app unavailable")
+        completionHandler()
+        return
+      }
+      let options = NSWorkspace.OpenConfiguration()
+      options.activates = true
+      workspace.openApplication(at: app, configuration: options) { _, error in
+        if let error { NSLog("SNotice: Codex open failed (%ld)", (error as NSError).code) }
+        completionHandler()
+      }
+    }
+  }
 
   func userNotificationCenter(_ center: UNUserNotificationCenter,
     willPresent notification: UNNotification,
@@ -76,6 +111,7 @@ private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
       if !payload.isEmpty, let data = try? JSONSerialization.data(withJSONObject: payload) {
         content.userInfo = ["payload": String(decoding: data, as: UTF8.self)]
       }
+      if n.activateCodex == true { content.userInfo["activateCodex"] = true }
       let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
       center.add(request) { error in
         if error == nil, let seconds = n.dismissSeconds {

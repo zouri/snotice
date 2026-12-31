@@ -26,6 +26,14 @@ pub fn tray_state(tag: i32) -> i32 {
     }
 }
 pub use snotice_core::desktop::Desktop;
+#[cfg(not(target_os = "macos"))]
+pub fn codex_host() -> &'static str {
+    ""
+}
+#[cfg(not(target_os = "macos"))]
+pub async fn codex_frontmost(_host: &str) -> bool {
+    false
+}
 pub fn desktop() -> Desktop {
     #[cfg(target_os = "macos")]
     {
@@ -43,6 +51,19 @@ pub fn desktop() -> Desktop {
             _ => Desktop::Headless,
         }
     }
+}
+
+#[cfg(unix)]
+pub fn hook_executable(path: &str) -> Result<String, String> {
+    Ok(format!("'{}'", path.replace('\'', r"'\''")))
+}
+
+#[cfg(windows)]
+pub fn hook_executable(path: &str) -> Result<String, String> {
+    if path.contains(['%', '!', '"']) {
+        return Err("请将 SNotice 移到不含 % 或 ! 的路径".into());
+    }
+    Ok(format!("\"{path}\""))
 }
 
 #[cfg(unix)]

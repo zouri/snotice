@@ -163,13 +163,25 @@ def run(args, root):
                                         params={"name": "snotice_get_status"}))
         check(rpc["result"]["structuredContent"]["body"]["capabilities"] == caps, rpc)
         request(port, "hooks/paused", {}, 409)
+        rejected = subprocess.run([args.binary, "agent-hook", "codex", "paused"],
+                                  input=b'{"hook_event_name":"PermissionRequest"}',
+                                  capture_output=True, env=env, timeout=4)
+        check(rejected.returncode == 0 and not rejected.stdout
+              and b"delivery rejected" in rejected.stderr, rejected)
         request(port, "hooks/missing", {}, 422)
         request(port, "hooks/movie", {}, 422 if args.session == "macos" else 501)
         if args.native:
             request(port, "hooks/notice", {})
-        if args.overlay or not overlays:
-            request(port, "hooks/animation", {}, 200 if overlays else 501)
-            time.sleep(0.5)
+        if not overlays:
+            request(port, "hooks/animation", {}, 501)
+        elif args.overlay:
+            event = dict(hook_event_name="Stop", cwd="/demo")
+            for _ in range(2):
+                result = subprocess.run([args.binary, "agent-hook", "codex", "--managed", "animation"],
+                                        input=json.dumps(event).encode(),
+                                        capture_output=True, env=env, timeout=4)
+                check(result.returncode == 0 and not result.stdout and not result.stderr, result)
+            time.sleep(2.5)
             if args.session == "x11":
                 x11_overlay(port, proc.pid)
         duplicate = subprocess.run([args.binary], env=env, timeout=10,

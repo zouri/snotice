@@ -2,7 +2,7 @@
 
 桌面通知服务。Rust 常驻进程接收 HTTP、MCP、UDP 组播和 MQTT 消息，投递系统通知和桌面特效。macOS 常驻进程使用 AppKit，Windows 和 Linux X11 使用 GPUI 绘制浮窗。设置与日志共用按需启动的 GPUI 子进程，关窗后退出。
 
-完整桌面端最低支持 macOS 13，Windows x64 和 Linux 桌面端处于实验阶段。没有旧版配置导入、Agent Hooks 或审批接口。
+完整桌面端最低支持 macOS 13，Windows x64 和 Linux 桌面端处于实验阶段。支持 Codex Hooks 通知，权限请求由 Codex 处理。
 
 ## 构建与启动
 
@@ -90,6 +90,66 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 覆盖层类别为 `flash_full`、`flash_edge`、`barrage`。边缘效果可选 sweep、pulse、dual、dash、corner、rainbow。显示位置可选 primary、cursor、all。同类动画相互替换，不同类别可同时显示。
 
 `POST /api/mcp` 接收单次 JSON-RPC 请求，支持 initialize、ping、notifications/initialized、tools/list 和 tools/call。工具定义以当前会话的 `tools/list` 为准；不支持浮窗时会从 [tools.json](src/tools.json) 的基础定义中移除相关参数，并要求系统通知填写正文，不提供 SSE 会话。
+
+## Codex Hooks
+
+### 一键接入
+
+在「设置 → 服务设置 → AI Agent → Codex Hooks」点「一键接入」。SNotice 会将当前可执行文件的绝对路径写入用户级 `$CODEX_HOME/hooks.json`（默认 `~/.codex/hooks.json`），并在「我的触发器」中创建「Codex · 本轮执行结束」和「Codex · 正在等待授权」两个 HTTP 触发器。默认使用系统通知，可分别编辑效果。请在 Codex CLI 的 `/hooks` 中审核并信任新增命令；「已接入」只表示配置已写入。
+
+接入、修复和卸载均保留其他命令，不修改项目配置、`config.toml` 或 Codex 的信任记录。原文件存在时，修改前在同目录保存 `hooks.json.snotice-*.bak`。移动应用后可重新进入服务设置点「修复」。卸载只移除带 SNotice 托管标记的命令，保留通知触发器，重新接入时复用。已有手动接入的用户请避免重复注册同一事件。
+
+### 返回 Codex
+
+旧版用户请从「服务设置 → AI Agent」点「修复」，在 Codex CLI 的 `/hooks` 中审核改动。即使尚未修复，旧版 `--review` 命令也只触发通知，不等待或输出审批决定。SNotice 不接收用户的授权操作，权限请求始终交由 Codex 及其已有策略处理。
+
+托管 Hooks 只监听 `Stop` 和 `PermissionRequest`。修复会移除旧版托管的状态上报命令，保留用户自己的 Hooks。
+
+### 通知策略
+
+在「服务设置 → AI Agent」调整，自动和手动接入都生效。等待授权不聚合，也不受智能免打扰限制；暂停、触发器开关和通道开关仍然有效。
+
+- **通知聚合**（默认开）：触发器、事件、来源和通知字段相同的消息在 2 秒内只投递一组效果。系统通知和弹幕显示合计条数。
+- **智能免打扰**（macOS，默认关）：投递时若 Codex 桌面应用在前台，或能通过 `TERM_PROGRAM` 识别的来源终端在前台，则不播放该组效果。支持 Apple Terminal、iTerm2、Ghostty、WezTerm、VS Code。按应用识别，不区分同一应用内的标签页或窗口；未识别来源时只检查 Codex。
+- **点击系统通知切回 Codex**（macOS，默认开）：使用打包的 SNotice.app 时，点击系统通知只激活 Codex App，不指定会话。
+
+### 手动接入
+
+1. 启动新版 SNotice，保持本机 HTTP 服务开启。在「我的触发器」中新建 HTTP 触发器，选择系统通知、边缘闪光、提示音等效果。最简单的配置不需要字段，正文直接写「Codex 本轮执行结束」。
+2. 如需动态正文，添加文本字段 `project`（示例：SNotice）和 `message`（示例：本轮执行结束），正文填写 `{project}：{message}`。还可以添加 `agent`（Codex）和 `event`（下表中的事件值）。命令只发送触发器已声明的这四种字段，项目名取自工作目录末级名称，不发送完整路径、对话或命令。
+3. 将下面的配置合并到 `~/.codex/hooks.json`（或 `$CODEX_HOME/hooks.json`）已有的 `hooks` 中，保留其他规则。将 `TURN_ID` 和 `AUTH_ID` 替换为触发器 URL 中 `/api/hooks/` 后的编号。可以共用一个带 `message` 的触发器，也可以分别配置不同效果。示例使用 macOS 应用路径，其他安装方式请改成实际可执行文件的绝对路径。
+4. 按 [Codex Hooks 文档](https://developers.openai.com/codex/hooks/) 在 Codex CLI 的 `/hooks` 中审核并信任新增命令。不要在多个配置源重复注册。
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "/Applications/SNotice.app/Contents/MacOS/snotice agent-hook codex TURN_ID", "timeout": 3}]}
+    ],
+    "PermissionRequest": [
+      {"hooks": [{"type": "command", "command": "/Applications/SNotice.app/Contents/MacOS/snotice agent-hook codex AUTH_ID", "timeout": 3}]}
+    ]
+  }
+}
+```
+
+| Codex Hook | event | message |
+| --- | --- | --- |
+| Stop | turn_end | 本轮执行结束 |
+| PermissionRequest | permission_request | 正在等待授权 |
+| SessionStart | session_start | 会话开始 |
+| UserPromptSubmit | running | 执行中 |
+| SubagentStop | subagent_stop | 子 Agent 已停止 |
+| Interrupt | interrupt | 本轮已中断 |
+| SessionEnd | session_end | 会话结束 |
+
+在终端模拟一次事件（会实际投递，先替换编号）：
+
+```sh
+printf '%s' '{"hook_event_name":"Stop","cwd":"/tmp/SNotice"}' | /Applications/SNotice.app/Contents/MacOS/snotice agent-hook codex TURN_ID
+```
+
+`Stop` 不代表任务成功。上述手动命令只通知，不批准、拒绝或阻止操作。失败时仅向 stderr 输出诊断并以 0 退出。命令与常驻进程须使用同一配置和固定端口；仅连接回环地址，通配监听自动转为本机回环，不支持仅绑定局域网地址。排查时可查看 SNotice 请求日志。
 
 ## 自定义触发器
 

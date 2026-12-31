@@ -10,6 +10,8 @@
 | 全局快捷键、闪屏、弹幕 | 支持 | 支持 | 支持 | 不支持 |
 | 内置透明动画 | MOV | WebP | WebP | 不支持 |
 | 自定义 MOV、定时移除系统通知 | 支持 | 不支持 | 不支持 | 不支持 |
+| Codex 通知聚合 | 支持 | 支持 | 支持 | 支持 |
+| Codex 来源应用前台免打扰、点击系统通知切回 Codex App | 支持 | 不支持 | 不支持 | 不支持 |
 | 浮窗减少动态效果 | 系统设置 | 系统设置 | SNOTICE_REDUCE_MOTION=1 | 无浮窗 |
 
 HTTP 和 MCP 状态中的 `overlays`、`notificationDuration`、`loginStartup` 表示支持浮窗、定时移除通知和管理登录启动，不表示已授权或已开启。`reducedMotionSource` 表示浮窗读取偏好的来源：`system`、`environment` 或 `none`，不是当前开关值。无图形会话时 `headless` 不声明任何桌面效果。
@@ -38,6 +40,12 @@ cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
 没有桌面依赖时可单独运行 `cargo test --locked -p snotice-core`。macOS 原生测试位于 `tests/macos/`；Linux 的 D-Bus 和 X11 测试需隔离会话，命令见 [CI](../.github/workflows/ci.yml)。测试不得启用登录项。
 
 ## 桌面运行验证
+
+### Codex 通知回归
+
+在已安装 Codex CLI 的 macOS 上运行 `python3 tests/codex_notification.py`。使用临时配置、真实的 `codex app-server` 和本地 Responses 测试服务，验证新版及旧版 `--review` 命令均不返回授权决定。测试端收到一次原生权限请求后拒绝，确认标记文件未被创建。
+
+### 原生桌面
 
 先执行 `cargo build --locked -p snotice`。以下测试使用临时配置和回环端口，短暂打开设置窗口，验证常驻进程、单实例锁、HTTP/MCP、缺失素材、设置窗口刷新和 IPC 断开退出。
 

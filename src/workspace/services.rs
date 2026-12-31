@@ -52,7 +52,24 @@ impl Settings {
         let mut page = col()
             .child(h2("服务设置"))
             .child(h3("HTTP 服务"))
-            .child(self.service_row("http", None));
+            .child(self.service_row("http", None))
+            .child(h3("AI Agent"))
+            .child(self.codex_row());
+        for (key, label) in [
+            ("codexGroup", "聚合 2 秒内的重复通知"),
+            ("codexQuiet", "Codex 或来源终端在前台时免打扰（授权除外）"),
+            ("codexJump", "点击系统通知切回 Codex"),
+        ] {
+            if key == "codexGroup" || crate::platform::desktop().codex_integration() {
+                let on = self.cfg[key] == true;
+                page = page.child(
+                    row()
+                        .min_h(px(36.))
+                        .child(grow().child(label))
+                        .child(u.switch(on, move |s, _, _| s.save(key, json!(!on)))),
+                );
+            }
+        }
         for (key, title, hint) in [
             (GROUP, "局域网组播", "添加组播地址"),
             (REMOTE, "MQTT 服务", "添加外部服务器"),
@@ -80,6 +97,69 @@ impl Settings {
             }
         }
         page
+    }
+    fn update_codex(&mut self, action: &str) -> Done {
+        let reply = panel::ask(json!(["codex", action]))?;
+        prefs::sync_child(reply["config"].clone());
+        self.cfg = prefs::current();
+        self.codex = reply["status"].clone();
+        self.note(if action == "remove" {
+            "已卸载 Codex Hooks，保留通知触发器"
+        } else {
+            "已写入 hooks.json，请在 Codex /hooks 中审核并信任"
+        });
+        Ok(())
+    }
+    fn codex_row(&self) -> Div {
+        let u = &self.ui;
+        let installed = self.codex == "installed";
+        let partial = self.codex == "partial";
+        let error = self.codex["error"].as_str();
+        let status = if let Some(reason) = error {
+            reason
+        } else if installed || partial {
+            if self.cfg["httpOn"] != true {
+                "HTTP 服务已关闭"
+            } else if partial {
+                "需要升级 Hooks 或修复程序路径"
+            } else {
+                "已接入 · 请在 Codex /hooks 中确认信任"
+            }
+        } else {
+            "未接入 · 本轮结束、等待授权"
+        };
+        row()
+            .min_h(px(66.))
+            .gap_2()
+            .child(
+                col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(bold("Codex Hooks"))
+                    .child(u.small(status.to_owned())),
+            )
+            .when(error.is_some(), |r| {
+                r.child(u.button("重试", |s, _, _| {
+                    s.reload();
+                    Ok(())
+                }))
+            })
+            .when(installed || partial, |r| {
+                r.child(u.button("卸载", |s, _, _| {
+                    s.check(
+                        "卸载",
+                        "仅移除 SNotice 自动添加的 Codex Hooks，保留其他命令和通知触发器。",
+                        |s, _, _| s.update_codex("remove"),
+                    );
+                    Ok(())
+                }))
+            })
+            .when(!installed && error.is_none(), |r| {
+                r.child(u.primary(
+                    if partial { "修复" } else { "一键接入" },
+                    |s, _, _| s.update_codex("install"),
+                ))
+            })
     }
     fn service_row(&self, key: &'static str, i: Option<usize>) -> Div {
         let u = &self.ui;

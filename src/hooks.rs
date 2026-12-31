@@ -19,15 +19,27 @@ pub async fn fire(
     config: &Value,
     pending: &Semaphore,
 ) -> (u16, Value) {
+    fire_batch(rule, input, config, pending, 1, false).await
+}
+
+pub async fn fire_batch(
+    rule: &Value,
+    input: &Value,
+    config: &Value,
+    pending: &Semaphore,
+    count: u32,
+    activate_codex: bool,
+) -> (u16, Value) {
     let fail = |code, msg: &str| (code, json!({"success":false,"error":msg}));
     if rule["enabled"] != true || config["showNotifications"] == false {
         return fail(409, "触发器已暂停");
     }
-    let payloads = match render(rule, Some(input), config) {
+    let mut payloads = match render(rule, Some(input), config) {
         Ok(p) if p.is_empty() => return fail(403, "通知通道已关闭"),
         Ok(p) => p,
         Err(e) => return fail(400, &e),
     };
+    snotice_core::agent::decorate(&mut payloads, count, activate_codex);
     let Ok(_permit) = pending.try_acquire() else {
         return fail(503, "待处理通知过多");
     };

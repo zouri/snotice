@@ -33,10 +33,46 @@ pub fn configure_multicast(socket: &socket2::Socket) -> std::io::Result<()> {
 
 mod native {
     unsafe extern "C" {
+        pub fn setup_notifications();
+        pub fn codex_active(host: *const std::ffi::c_char) -> i32;
         pub fn login_item(change: i32) -> i32;
         pub fn stop_effects();
 
     }
+}
+
+const HOSTS: &[(&str, &str)] = &[
+    ("Codex", "com.openai.codex"),
+    ("Apple_Terminal", "com.apple.terminal"),
+    ("iTerm.app", "com.googlecode.iterm2"),
+    ("ghostty", "com.mitchellh.ghostty"),
+    ("WezTerm", "com.github.wez.wezterm"),
+    ("vscode", "com.microsoft.vscode"),
+];
+
+pub fn codex_host() -> &'static str {
+    let term = std::env::var("TERM_PROGRAM").unwrap_or_default();
+    HOSTS
+        .iter()
+        .find(|(name, _)| *name == term)
+        .unwrap_or(&HOSTS[0])
+        .1
+}
+
+pub async fn codex_frontmost(host: &str) -> bool {
+    if !HOSTS.iter().any(|(_, bundle)| *bundle == host) {
+        return false;
+    }
+    let Ok(host) = std::ffi::CString::new(host) else {
+        return false;
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        let _ = tx.send(unsafe { native::codex_active(host.as_ptr()) } != 0);
+    });
+    tokio::time::timeout(std::time::Duration::from_millis(150), rx)
+        .await
+        .is_ok_and(|v| v == Ok(true))
 }
 
 pub const SHOW_ON_CREATE: bool = false;

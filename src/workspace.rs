@@ -138,6 +138,7 @@ pub struct Settings {
     page: Page,
     cfg: Value,
     runtime: Value,
+    codex: Value,
     logs: Value,
     pending_logs: Option<Value>,
     drafts: Drafts,
@@ -183,6 +184,7 @@ impl Settings {
             page,
             cfg: prefs::current(),
             runtime: Value::Null,
+            codex: Value::Null,
             logs: Value::Null,
             pending_logs: None,
             drafts: Drafts::default(),
@@ -345,6 +347,11 @@ impl Settings {
     }
     fn reload(&mut self) {
         self.cfg = prefs::current();
+        if self.page == Page::Services {
+            self.codex = panel::ask(json!(["codex", "status"]))
+                .map(|v| v["status"].clone())
+                .unwrap_or_else(|e| json!({"error":e}));
+        }
         if let Ok(status) = panel::ask(json!(["triggers"])) {
             self.runtime = status
         }

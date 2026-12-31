@@ -190,6 +190,9 @@ pub fn can_save(key: &str) -> bool {
         "hooks"
             | "services"
             | "httpOn"
+            | "codexQuiet"
+            | "codexGroup"
+            | "codexJump"
             | "showNotifications"
             | "showSound"
             | "appearance"
@@ -281,6 +284,10 @@ fn respond_to(request: Value, events: &mpsc::Sender<Event>) -> Value {
             }
         }
         Some("config") => prefs::current(),
+        Some("codex") => match crate::agent::manage(request[1].as_str().unwrap_or("")) {
+            Ok(v) => v,
+            Err(e) => return json!({"error":e}),
+        },
         Some("triggers") => crate::triggers::status(),
         Some("network") => match crate::server::reconfigure(
             request[1].as_str().unwrap_or(""),
@@ -408,6 +415,7 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn late_reply_cannot_satisfy_next_request() {
         let (tx, rx) = mpsc::channel();

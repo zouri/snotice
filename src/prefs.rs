@@ -57,7 +57,9 @@ fn valid(key: &str, v: &Value) -> bool {
     match key {
         "hooks" => crate::hooks::validate(v).is_ok(),
         "services" => crate::triggers::validate_services(v).is_ok(),
-        "showNotifications" | "httpOn" => v.is_boolean(),
+        "showNotifications" | "httpOn" | "codexQuiet" | "codexGroup" | "codexJump" => {
+            v.is_boolean()
+        }
         "defaultFlashColor" | "defaultBarrageColor" => v.as_str().is_some_and(|s| {
             s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
         }),
@@ -83,6 +85,9 @@ fn valid(key: &str, v: &Value) -> bool {
 fn read(path: &Path) -> Result<Value, String> {
     let mut saved = json!({"bind":"127.0.0.1:38761","allow":"127.0.0.1,::1","hooks":[]});
     saved["httpOn"] = json!(true);
+    saved["codexQuiet"] = json!(false);
+    saved["codexGroup"] = json!(true);
+    saved["codexJump"] = json!(true);
     saved["services"] = crate::triggers::service_defaults();
     let data = match fs::read(path) {
         Ok(b) => b,
@@ -91,6 +96,9 @@ fn read(path: &Path) -> Result<Value, String> {
     };
     let raw: Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
     for (k, v) in raw.as_object().ok_or("Expected settings object")? {
+        if k == "codexReview" {
+            continue;
+        }
         if !valid(k, v) {
             return Err(format!("Invalid config field: {k}"));
         }

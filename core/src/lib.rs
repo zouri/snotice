@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+pub mod agent;
 pub mod desktop;
 pub mod effects;
 pub mod hooks;
