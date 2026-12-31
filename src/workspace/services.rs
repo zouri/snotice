@@ -145,10 +145,11 @@ impl Settings {
                             r.child(u.symbol(source(key), 36.))
                         })
                         .child(
-                            col()
-                                .flex_1()
-                                .child(bold(name).truncate())
-                                .child(u.small(address.clone()).font_family("Menlo").truncate()),
+                            col().flex_1().child(bold(name).truncate()).child(
+                                u.small(address.clone())
+                                    .font_family(crate::platform::MONOSPACE)
+                                    .truncate(),
+                            ),
                         )
                         .child(
                             col()

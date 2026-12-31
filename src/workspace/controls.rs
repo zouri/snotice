@@ -645,7 +645,9 @@ impl Settings {
                         .appearance(false)
                         .w_full()
                         .when(body, |i| i.h_full())
-                        .when(multi, |i| i.h_full().font_family("Menlo")),
+                        .when(multi, |i| {
+                            i.h_full().font_family(crate::platform::MONOSPACE)
+                        }),
                 )
                 .when(focused, |r| {
                     let color = if invalid {

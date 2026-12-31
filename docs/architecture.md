@@ -7,7 +7,9 @@
 - Cargo 工作区包含桌面应用 `snotice` 和独立库 `snotice-core`。核心不依赖 GPUI、原生编译脚本或系统事件循环，不允许 unsafe 代码。运行 `cargo test --locked -p snotice-core` 可单独验证。
 - `core/src/hooks.rs` 负责模板、规则校验和效果参数生成；`core/src/notification.rs` 处理通知默认值和参数规范化。快捷键文本解析不涉及 Carbon 键码。
 - `core/src/storage.rs` 优先读取 SNOTICE_CONFIG，否则使用系统配置目录下的 net.zouri.snotice/config.json。写入使用同目录临时文件原子替换。
-- `src/platform` 是桌面端原生调用入口。目前仅提供 macOS 实现；Swift 和 Objective-C 的 Rust FFI、回调和指针所有权集中在 `src/platform/macos`。托盘和窗口操作仍由主线程驱动。
+- `src/platform` 是桌面端原生调用入口。macOS 的 Swift 和 Objective-C 的 Rust FFI、回调和指针所有权集中在 `src/platform/macos`。托盘和窗口操作仍由主线程驱动。
+- Windows 父进程在 GPUI 主线程创建隐藏的 Win32 窗口，复用消息循环处理托盘、Explorer 重启和全局快捷键。IPC 线程把注册请求同步交给窗口线程。设置子进程使用同一可执行文件和管道，不创建托盘或监听端口。
+- Windows 使用 Shell_NotifyIconW 提交通知，提交成功不保证系统显示。WAV 素材由子进程选择和导入，父进程在独立线程用 rodio 播放。支持的效果编号由平台声明，编辑器和投递前检查共用同一列表。
 
 ## 父进程
 
@@ -29,4 +31,4 @@ src/panel.rs 以内部参数 --panel-child 启动同一可执行文件，通过�
 
 ## 构建边界
 
-Cargo 管理 Rust 依赖。build.rs 使用 swiftc 和 clang 编译原生桥接代码，package.sh 组装应用、图标和 Info.plist，并进行本地签名。Bundle ID 为 net.zouri.snotice。当前没有其他操作系统的原生后端。
+Cargo 管理 Rust 依赖。macOS 下 build.rs 使用 swiftc 和 clang 编译原生桥接代码，package.sh 组装应用、图标和 Info.plist，并进行本地签名。Bundle ID 为 net.zouri.snotice。Windows 下 build.rs 跳过原生编译，使用 Rust 的 Win32 绑定，桌面构建与测试由 Windows CI 验证。

@@ -1,14 +1,27 @@
 # SNotice
 
-macOS 菜单栏通知服务。Rust 常驻进程接收 HTTP、MCP、UDP 组播和 MQTT 消息，调用系统通知或原生覆盖层。设置与日志共用按需启动的 GPUI 子进程，关窗后退出。
+桌面通知服务。Rust 常驻进程接收 HTTP、MCP、UDP 组播和 MQTT 消息，调用系统通知或原生覆盖层。设置与日志共用按需启动的 GPUI 子进程，关窗后退出。
 
-最低支持 macOS 13。没有旧版配置导入、Agent Hooks 或审批接口。
+完整桌面端最低支持 macOS 13，Windows x64 桌面端处于实验阶段。没有旧版配置导入、Agent Hooks 或审批接口。
 
 ## 构建与启动
 
-规则校验、模板、通知参数和配置文件写入属于独立的 `snotice-core`。在 macOS、Windows 或 Linux 上可用 Rust 2024 工具链运行 `cargo test --locked -p snotice-core`，不需要 GPUI 或 Xcode。Windows 和 Linux 暂未提供桌面端。
+规则校验、模板、通知参数和配置文件写入属于独立的 `snotice-core`。在 macOS、Windows 或 Linux 上可用 Rust 2024 工具链运行 `cargo test --locked -p snotice-core`，不需要 GPUI 或 Xcode。Linux 暂仅支持核心库。
 
-完整应用需要 macOS、Xcode 和 macOS SDK。在仓库根目录执行：
+### Windows x64（实验）
+
+在安装了 Rust MSVC 工具链、Visual Studio C++ 构建工具和 Windows SDK 的开发环境中运行：
+
+```powershell
+cargo build --locked -p snotice
+Start-Process .\target\debug\snotice.exe
+```
+
+左键打开托盘图标对应的设置窗口，右键可暂停、静音或退出。Windows 使用系统托盘通知，是否展示取决于系统通知设置。支持全局快捷键、当前用户登录启动和 WAV 提示音（最多 20 MB）。自定义声音复制到 `%LOCALAPPDATA%\net.zouri.snotice\Sounds`，配置位于 `%APPDATA%\net.zouri.snotice\config.json`。不支持素材编辑、闪屏、弹幕或动画；含不支持效果的组合在实际投递前整体拒绝。以下有关特效、素材管理和打包的说明仅适用于 macOS。
+
+### macOS
+
+需要 Xcode 和 macOS SDK。在仓库根目录执行：
 
 ```sh
 sh package.sh
@@ -77,7 +90,7 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 
 升级前请从配置文件中删除旧的顶层 `multicast`、`mqtt` 和 `previewSeconds` 字段，否则配置无法加载。组播和 MQTT 连接由 `services` 管理。原 `POST /api/notify` 返回 404，请创建 HTTP 触发器并更新调用地址和请求字段。
 
-设置保存到 `~/Library/Application Support/net.zouri.snotice/config.json`。界面可调整通知通道、特效、显示位置和预览时间。日志只保留最近 1000 条请求摘要，不落盘。
+macOS 设置保存到 `~/Library/Application Support/net.zouri.snotice/config.json`。界面可调整通知通道、特效、显示位置和预览时间。日志只保留最近 1000 条请求摘要，不落盘。
 
 退出应用后可在 JSON 中设置 `bind` 和 `allow`，例如：
 

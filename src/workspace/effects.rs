@@ -83,7 +83,15 @@ impl Settings {
         }
         let fx = arr(&self.data["d"]["fx"]);
         if fx.contains(&json!(3)) && self.fonts.is_null() {
-            self.fonts = media(json!(["fonts"]))?
+            self.fonts = media(json!(["fonts"])).unwrap_or_else(|_| {
+                Value::Array(
+                    cx.text_system()
+                        .all_font_names()
+                        .iter()
+                        .map(|f| json!([f, f]))
+                        .collect(),
+                )
+            })
         }
         if fx.contains(&json!(4)) {
             self.audio.library = media(json!(["list", false]))?
@@ -270,7 +278,7 @@ impl Settings {
             .child(
                 self.ui
                     .small(strv(&self.data["d"]["cfg"][k]).to_owned())
-                    .font_family("Menlo"),
+                    .font_family(crate::platform::MONOSPACE),
             )
     }
     fn select_cfg(

@@ -33,14 +33,7 @@ fn http_address(cfg: &Value, d: &Value) -> String {
     format!("http://{bind}/api/hooks/{}", strv(&d["id"]))
 }
 
-fn curl_example(address: &str, body: &str) -> String {
-    let quote = |s: &str| s.replace('\'', r"'\''");
-    format!(
-        "curl '{}' -H 'Content-Type: application/json' -d '{}'",
-        quote(address),
-        quote(body)
-    )
-}
+use crate::platform::request_example;
 
 fn copy(text: String) -> impl Fn(&mut Settings, &mut Window, &mut Cx) -> Done {
     move |s, _, cx| {
@@ -74,6 +67,9 @@ impl Settings {
             (2, "通用设置", Page::General),
             (3, "服务设置", Page::Services),
         ] {
+            if i == 4 && !crate::platform::MEDIA_MANAGER {
+                continue;
+            }
             let active = page == self.page
                 || i == 4 && matches!(self.page, Page::Library(_))
                 || i == 0 && matches!(self.page, Page::Edit(_) | Page::Detail(_) | Page::Pick);
@@ -144,7 +140,7 @@ impl Settings {
                     match state {
                         0 | 1 => Ok(()),
                         2 => Err("请在系统设置中批准登录项".into()),
-                        _ => Err("请将应用移至应用程序目录后重试".into()),
+                        _ => Err("无法更新登录启动设置，请检查应用位置及系统权限".into()),
                     }
                 }))
         };
@@ -159,32 +155,35 @@ impl Settings {
             .child(h3("通知通道"))
             .child(
                 group()
-                    .child(switch("闪屏", "showFlash"))
-                    .child(switch("弹幕", "showBarrage"))
-                    .child(switch("动画特效", "showAnimation"))
+                    .when(crate::platform::EFFECT_IDS.contains(&1), |r| {
+                        r.child(switch("闪屏", "showFlash"))
+                            .child(switch("弹幕", "showBarrage"))
+                            .child(switch("动画特效", "showAnimation"))
+                    })
                     .child(switch("声音", "showSound")),
             )
-            .child(h3("屏幕"))
-            .child(
-                group().child(
-                    row()
-                        .h(px(60.))
-                        .justify_between()
-                        .child("屏幕效果显示位置")
-                        .child(
-                            u.select(
-                                strv(&self.cfg["display"]),
-                                opts(&[
-                                    ("primary", "主屏幕"),
-                                    ("cursor", "鼠标所在屏幕"),
-                                    ("all", "所有屏幕"),
-                                ]),
-                                |s, k, _, _| s.save("display", json!(k)),
-                            )
-                            .w(px(156.)),
-                        ),
-                ),
-            )
+            .when(crate::platform::EFFECT_IDS.contains(&1), |r| {
+                r.child(h3("屏幕")).child(
+                    group().child(
+                        row()
+                            .h(px(60.))
+                            .justify_between()
+                            .child("屏幕效果显示位置")
+                            .child(
+                                u.select(
+                                    strv(&self.cfg["display"]),
+                                    opts(&[
+                                        ("primary", "主屏幕"),
+                                        ("cursor", "鼠标所在屏幕"),
+                                        ("all", "所有屏幕"),
+                                    ]),
+                                    |s, k, _, _| s.save("display", json!(k)),
+                                )
+                                .w(px(156.)),
+                            ),
+                    ),
+                )
+            })
     }
     fn filters(&self, logs: bool) -> Div {
         let u = &self.ui;
@@ -816,7 +815,8 @@ impl Settings {
                                     .border_color(u.line())
                                     .bg(u.field())
                                     .child(
-                                        bold(strv(&d["shortcut"]).to_owned()).text_size(px(16.)),
+                                        bold(crate::platform::shortcut_label(strv(&d["shortcut"])))
+                                            .text_size(px(16.)),
                                     ),
                             )
                             .child(self.simulate_button(i, "模拟触发").h(px(32.))),
@@ -844,8 +844,13 @@ impl Settings {
             _ if builtin => ("内置服务器", format!("mqtt://127.0.0.1:{}", broker["port"])),
             _ => ("外部服务器", strv(&service["address"]).to_owned()),
         };
-        let value = |text: String| grow().font_family("Menlo").text_size(px(13.)).child(text);
-        let command = (t == 0).then(|| curl_example(&address, &payload(d)));
+        let value = |text: String| {
+            grow()
+                .font_family(crate::platform::MONOSPACE)
+                .text_size(px(13.))
+                .child(text)
+        };
+        let command = (t == 0).then(|| request_example(&address, &payload(d)));
         let mut info = block.child(
             line(label)
                 .child(value(address.clone()))
@@ -924,7 +929,7 @@ impl Settings {
                     .min_h(px(24.))
                     .child(
                         grow()
-                            .font_family("Menlo")
+                            .font_family(crate::platform::MONOSPACE)
                             .text_size(px(13.))
                             .child(strv(&f[0]).to_owned()),
                     )
@@ -979,14 +984,14 @@ impl Settings {
                             }))
                             .child(u.button(
                                 if t == 0 {
-                                    "复制 cURL"
+                                    crate::platform::COPY_REQUEST
                                 } else {
                                     "复制消息体"
                                 },
                                 move |s, w, cx| {
                                     let body = strv(&s.data["payload"]);
                                     let text = if t == 0 {
-                                        curl_example(
+                                        request_example(
                                             &http_address(&s.cfg, &s.cfg["hooks"][i]),
                                             body,
                                         )
@@ -1086,7 +1091,13 @@ impl Settings {
 fn source_label(d: &Value, service: &Value) -> String {
     let t = kind(d);
     let detail = match t {
-        3 => strv(&d["shortcut"]),
+        3 => {
+            return format!(
+                "{} · {}",
+                SOURCE_TITLES[t],
+                crate::platform::shortcut_label(strv(&d["shortcut"]))
+            );
+        }
         2 if d["builtin"] == true => "内置服务器",
         1 | 2 => strv(&service["name"]),
         _ => "",
@@ -1139,7 +1150,14 @@ mod tests {
             (json!({"type":1}), "UDP 组播 · 办公室"),
             (json!({"type":2}), "MQTT 订阅 · 办公室"),
             (json!({"type":2,"builtin":true}), "MQTT 订阅 · 内置服务器"),
-            (json!({"type":3,"shortcut":"⌥⌘N"}), "全局快捷键 · ⌥⌘N"),
+            (
+                json!({"type":3,"shortcut":"⌥⌘N"}),
+                if cfg!(windows) {
+                    "全局快捷键 · Alt+Win+N"
+                } else {
+                    "全局快捷键 · ⌥⌘N"
+                },
+            ),
         ] {
             assert_eq!(source_label(&d, &service), expected);
         }
@@ -1152,8 +1170,12 @@ mod tests {
         assert_eq!(address("[::]:8888"), "http://[::1]:8888/api/hooks/hook");
         assert_eq!(address("10.0.0.0:80"), "http://10.0.0.0:80/api/hooks/hook");
         assert_eq!(
-            super::curl_example(&address("0.0.0.0:80"), r#"{"text":"it's ready"}"#),
-            r#"curl 'http://127.0.0.1:80/api/hooks/hook' -H 'Content-Type: application/json' -d '{"text":"it'\''s ready"}'"#
+            super::request_example(&address("0.0.0.0:80"), r#"{"text":"it's ready"}"#),
+            if cfg!(windows) {
+                r#"Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:80/api/hooks/hook' -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes('{"text":"it''s ready"}'))"#
+            } else {
+                r#"curl 'http://127.0.0.1:80/api/hooks/hook' -H 'Content-Type: application/json' -d '{"text":"it'\''s ready"}'"#
+            }
         );
     }
     #[test]

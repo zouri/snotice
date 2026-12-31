@@ -83,6 +83,7 @@ pub fn fire(id: i32) {
     });
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn carbon_key_codes() {
     assert_eq!(tag(&json!({"shortcut":"⌥⌘N"})), Some(2048 | 256 | 45));

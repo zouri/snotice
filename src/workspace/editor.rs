@@ -34,7 +34,7 @@ fn draft(t: usize, cfg: &Value, service: Option<usize>) -> Value {
             }
         }
         3 => {
-            d["shortcut"] = json!("⌥⌘N");
+            d["shortcut"] = json!(crate::platform::DEFAULT_SHORTCUT);
             d["body"] = json!("休息一下")
         }
         _ => d["body"] = json!("收到 HTTP 请求"),
@@ -70,7 +70,7 @@ fn normalize(d: &mut Value, cfg: &Value) {
         "inkOpacity":(cfg["barrageOpacity"].as_f64().unwrap_or(1.)*100.).round() as u64,
         "barrageBackground":"#10212e","backgroundOpacity":93,"size":32,"lane":22,"line":"",
         "barrageTime":6,"scrollSpeed":100,
-        "tone":"system:Glass.aiff","volume":20,"animation":crate::hooks::ANIMATIONS[0].0,
+        "tone":crate::platform::DEFAULT_TONE,"volume":20,"animation":crate::hooks::ANIMATIONS[0].0,
         "animationPosition":crate::hooks::ANIMATION_POSITIONS[0].0,
         "animationX":50,"animationY":50,"animationSnap":true,
         "animationSize":crate::hooks::DEFAULT_ANIMATION_SIZE,
@@ -563,14 +563,11 @@ impl Settings {
                             .w(px(168.))
                             .bg(if self.recording { u.tint() } else { u.field() })
                             .text_color(u.accent())
-                            .child(bold(
-                                if self.recording {
-                                    "请按下组合键"
-                                } else {
-                                    strv(&d["shortcut"])
-                                }
-                                .to_owned(),
-                            )),
+                            .child(bold(if self.recording {
+                                "请按下组合键".to_owned()
+                            } else {
+                                crate::platform::shortcut_label(strv(&d["shortcut"]))
+                            })),
                         |s, _, _| {
                             s.recording = true;
                             Ok(())
@@ -1165,10 +1162,10 @@ impl Settings {
         } else {
             3
         };
-        for (group, labels) in EFFECTS.chunks(columns).enumerate() {
+        for ids in crate::platform::EFFECT_IDS.chunks(columns) {
             let mut line = row().gap_3().mb_2();
-            for (index, &label) in labels.iter().enumerate() {
-                let n = group * columns + index;
+            for &n in ids {
+                let label = EFFECTS[n];
                 let on = fx.contains(&json!(n));
                 let ink = if on { u.accent() } else { u.quiet() };
                 line = line.child(
@@ -1481,7 +1478,7 @@ mod tests {
         assert_eq!(d["cfg"]["scrollSpeed"], 100);
         assert_eq!(d["cfg"]["barrageTime"], 6);
         assert_eq!(d["cfg"]["edgeSpeed"], 100);
-        assert_eq!(d["cfg"]["tone"], "system:Glass.aiff");
+        assert_eq!(d["cfg"]["tone"], crate::platform::DEFAULT_TONE);
         assert_eq!(sample(&d)[1], "替代");
     }
 }

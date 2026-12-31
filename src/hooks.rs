@@ -18,6 +18,9 @@ pub async fn fire(
         Ok(p) => p,
         Err(e) => return fail(400, &e),
     };
+    if !payloads.iter().all(crate::platform::supports_payload) {
+        return fail(501, "当前平台不支持所选通知效果");
+    }
     let Ok(_permit) = pending.try_acquire() else {
         return fail(503, "待处理通知过多");
     };
@@ -57,6 +60,9 @@ pub fn sample(mut rule: Value) -> Result<(), String> {
     }
     if payloads.is_empty() {
         return Err("通知通道已关闭".into());
+    }
+    if !payloads.iter().all(crate::platform::supports_payload) {
+        return Err("当前平台不支持所选通知效果".into());
     }
     let permit = crate::triggers::PENDING
         .try_acquire()

@@ -66,7 +66,9 @@ pub fn appearance() {
         "dark" => 2,
         _ => 0,
     };
-    crate::platform::panel_appearance(mode);
+    if let Some(apply) = crate::platform::NATIVE_APPEARANCE {
+        apply(mode);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -512,9 +514,9 @@ impl Settings {
             } else if matches!(k.key.as_str(), "space" | "enter") {
                 return;
             }
-        } else if m.platform && !m.alt && !m.control && !m.shift && k.key == "w" {
+        } else if m.secondary() && m.number_of_modifiers() == 1 && k.key == "w" {
             self.leave(Leave::Close, w, cx);
-        } else if m.platform && !m.alt && !m.control && !m.shift && k.key == "q" {
+        } else if m.secondary() && m.number_of_modifiers() == 1 && k.key == "q" {
             self.leave(Leave::Quit, w, cx);
         } else if k.key == "escape" {
             if self.menu.is_some() {

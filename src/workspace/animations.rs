@@ -21,7 +21,7 @@ pub(super) fn poster(id: &str) -> Option<Arc<RenderImage>> {
 }
 
 fn load_clip(id: &str, owner: Weak<str>, poster: bool) -> Option<Clip> {
-    let (frames, duration) = crate::platform::decode_frames(id, owner, poster)?;
+    let (frames, duration) = (crate::platform::FRAME_DECODER?)(id, owner, poster)?;
     let (width, height) = frames.first()?.buffer().dimensions();
     Some(Clip {
         frames: Arc::new(RenderImage::new(frames)),

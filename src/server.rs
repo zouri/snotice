@@ -117,6 +117,12 @@ impl Service {
             }
             _ => {}
         }
+        if !crate::platform::supports_payload(&payload) {
+            return (
+                501,
+                failure("Notification effect is not supported on this platform."),
+            );
+        }
         let Ok(_permit) = self.pending.try_acquire() else {
             return (503, failure("Too many pending notifications."));
         };

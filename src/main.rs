@@ -1,3 +1,4 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod hooks;
 mod hotkeys;
 mod notification;
@@ -28,8 +29,7 @@ fn main() {
             let startup = if child {
                 panel::connect()
             } else {
-                platform::install();
-                server::start()
+                platform::install().and_then(|()| server::start())
             };
             if let Err(error) = startup {
                 eprintln!("SNotice startup failed: {error}");
@@ -117,7 +117,7 @@ fn main() {
                                     cx.open_window(
                                         WindowOptions {
                                             // GPUI builds its first scene before open_window returns.
-                                            show: false,
+                                            show: platform::SHOW_ON_CREATE,
                                             window_bounds: Some(WindowBounds::Windowed(
                                                 Bounds::centered(
                                                     None,

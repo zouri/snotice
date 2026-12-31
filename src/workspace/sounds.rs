@@ -169,16 +169,18 @@ impl Settings {
                 })
                 .bg(u.bg()),
             )
-            .child(
-                u.button("管理", |s, _, _| {
-                    s.audio.pending = None;
-                    panel::ask(json!(["preview-tone", null]))?;
-                    s.audio.library = media(json!(["list", true]))?;
-                    s.modal = Some(Modal::Sounds);
-                    Ok(())
-                })
-                .bg(u.bg()),
-            )
+            .when(crate::platform::MEDIA_MANAGER, |r| {
+                r.child(
+                    u.button("管理", |s, _, _| {
+                        s.audio.pending = None;
+                        panel::ask(json!(["preview-tone", null]))?;
+                        s.audio.library = media(json!(["list", true]))?;
+                        s.modal = Some(Modal::Sounds);
+                        Ok(())
+                    })
+                    .bg(u.bg()),
+                )
+            })
     }
     fn refresh_library(&mut self) -> Done {
         self.stop_audio();
@@ -209,7 +211,7 @@ impl Settings {
             move |s, _, _| {
                 media(json!(["delete", f]))?;
                 if s.data["d"]["cfg"]["tone"] == tone {
-                    s.data["d"]["cfg"]["tone"] = json!("system:Glass.aiff")
+                    s.data["d"]["cfg"]["tone"] = json!(crate::platform::DEFAULT_TONE)
                 }
                 s.refresh_library()
             },
