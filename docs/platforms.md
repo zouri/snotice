@@ -12,6 +12,7 @@
 | 自定义 MOV、定时移除系统通知 | 支持 | 不支持 | 不支持 | 不支持 |
 | Codex 通知聚合 | 支持 | 支持 | 支持 | 支持 |
 | Codex 来源应用前台免打扰、点击系统通知切回 Codex App | 支持 | 不支持 | 不支持 | 不支持 |
+| OpenCode、DeepSeek Harness 点击返回来源终端 | 支持，标签页定位需自动化权限 | 不支持 | 不支持 | 不支持 |
 | 浮窗减少动态效果 | 系统设置 | 系统设置 | SNOTICE_REDUCE_MOTION=1 | 无浮窗 |
 
 HTTP 和 MCP 状态中的 `overlays`、`notificationDuration`、`loginStartup` 表示支持浮窗、定时移除通知和管理登录启动，不表示已授权或已开启。`reducedMotionSource` 表示浮窗读取偏好的来源：`system`、`environment` 或 `none`，不是当前开关值。无图形会话时 `headless` 不声明任何桌面效果。

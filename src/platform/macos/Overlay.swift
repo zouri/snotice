@@ -25,6 +25,7 @@ import UserNotifications
 
 private struct Notice: Decodable {
   let activateCodex: Bool?
+  let terminalSourcePid: Int32?
   let title, message, category: String
   let flashColor, barrageColor, barrageLane: String?
   let barrageBackground: String?
@@ -68,13 +69,25 @@ func codexActive(_ host: UnsafePointer<CChar>) -> Int32 {
 
 private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
   static let shared = Notifications()
+  private var terminals: [String: TerminalTarget] = [:]
+  // Opt-in packaged app diagnostics. Never log titles, bodies or hook payloads.
+  private static let tracing = ProcessInfo.processInfo.environment["SNOTICE_TEST_NATIVE"] == "1"
 
   func userNotificationCenter(_ center: UNUserNotificationCenter,
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void) {
-    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-          response.notification.request.content.userInfo["activateCodex"] as? Bool == true
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier
     else { completionHandler(); return }
+    let jump = response.notification.request.content.userInfo["activateCodex"] as? Bool == true
+    if Self.tracing { NSLog("SNotice: clicked, activateCodex=\(jump)") }
+    guard jump else {
+      let key = response.notification.request.identifier
+      DispatchQueue.main.async {
+        self.terminals.removeValue(forKey: key)?.activate(trace: Self.tracing)
+        completionHandler()
+      }
+      return
+    }
     DispatchQueue.main.async {
       let workspace = NSWorkspace.shared
       guard let app = workspace.urlForApplication(withBundleIdentifier: "com.openai.codex") else {
@@ -84,7 +97,12 @@ private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
       }
       let options = NSWorkspace.OpenConfiguration()
       options.activates = true
-      workspace.openApplication(at: app, configuration: options) { _, error in
+      workspace.openApplication(at: app, configuration: options) { running, error in
+        if Self.tracing {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            NSLog("SNotice: Codex active=\(running?.isActive == true)")
+          }
+        }
         if let error { NSLog("SNotice: Codex open failed (%ld)", (error as NSError).code) }
         completionHandler()
       }
@@ -102,6 +120,15 @@ private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     let deadline = DispatchTime.now() + 44
+    let identifier = UUID().uuidString
+    if let pid = n.terminalSourcePid {
+      let target = TerminalTarget.resolve(pid, trace: Self.tracing)
+      if Self.tracing { NSLog("SNotice: terminal resolved=\(target != nil)") }
+      terminals[identifier] = target
+      DispatchQueue.main.asyncAfter(deadline: deadline + 12) {
+        self.terminals.removeValue(forKey: identifier)
+      }
+    }
     let submit = {
       guard DispatchTime.now() < deadline else { finish(500); return }
       let content = UNMutableNotificationContent()
@@ -112,7 +139,7 @@ private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         content.userInfo = ["payload": String(decoding: data, as: UTF8.self)]
       }
       if n.activateCodex == true { content.userInfo["activateCodex"] = true }
-      let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+      let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
       center.add(request) { error in
         if error == nil, let seconds = n.dismissSeconds {
           DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
@@ -129,6 +156,9 @@ private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
       }
     }
     center.getNotificationSettings { settings in
+      if Self.tracing {
+        NSLog("SNotice: authorized=\(settings.authorizationStatus == .authorized) alerts=\(settings.alertSetting == .enabled) center=\(settings.notificationCenterSetting == .enabled)")
+      }
       switch settings.authorizationStatus {
       case .denied: finish(403)
       case .notDetermined:

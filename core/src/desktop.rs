@@ -29,6 +29,9 @@ const CATEGORIES: [&str; 6] = [
 ];
 
 impl Desktop {
+    pub fn terminal_jump(self) -> bool {
+        self == Self::MacOS
+    }
     pub fn codex_integration(self) -> bool {
         self == Self::MacOS
     }

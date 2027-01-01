@@ -18,6 +18,7 @@ fn remote_address(raw: &str) -> String {
         format!("{raw}:{}", if scheme == "mqtts" { 8883 } else { 1883 })
     }
 }
+use snotice_core::agent::AgentId;
 impl Settings {
     fn service_users(&self, key: &str, id: &str) -> Vec<&str> {
         arr(&self.cfg["hooks"])
@@ -54,7 +55,7 @@ impl Settings {
             .child(h3("HTTP 服务"))
             .child(self.service_row("http", None))
             .child(h3("AI Agent"))
-            .child(self.codex_row());
+            .child(self.agent_row(AgentId::Codex));
         for (key, label) in [
             ("codexGroup", "聚合 2 秒内的重复通知"),
             ("codexQuiet", "Codex 或来源终端在前台时免打扰（授权除外）"),
@@ -69,6 +70,18 @@ impl Settings {
                         .child(u.switch(on, move |s, _, _| s.save(key, json!(!on)))),
                 );
             }
+        }
+        page = page
+            .child(self.agent_row(AgentId::OpenCode))
+            .child(self.agent_row(AgentId::DeepSeekHarness));
+        if crate::platform::desktop().terminal_jump() {
+            let on = self.cfg["terminalJump"] == true;
+            page = page.child(
+                row()
+                    .min_h(px(36.))
+                    .child(grow().child("点击 OpenCode 和 DeepSeek Harness 通知返回来源终端"))
+                    .child(u.switch(on, move |s, _, _| s.save("terminalJump", json!(!on)))),
+            );
         }
         for (key, title, hint) in [
             (GROUP, "局域网组播", "添加组播地址"),
@@ -98,23 +111,28 @@ impl Settings {
         }
         page
     }
-    fn update_codex(&mut self, action: &str) -> Done {
-        let reply = panel::ask(json!(["codex", action]))?;
+    fn update_agent(&mut self, agent: AgentId, action: &str) -> Done {
+        let reply = panel::ask(json!(["agent", agent.key(), action]))?;
         prefs::sync_child(reply["config"].clone());
         self.cfg = prefs::current();
-        self.codex = reply["status"].clone();
+        self.agents[agent.key()] = json!({"status":reply["status"],"path":reply["path"]});
         self.note(if action == "remove" {
-            "已卸载 Codex Hooks，保留通知触发器"
+            "已卸载接入文件中的托管内容，保留通知触发器"
         } else {
-            "已写入 hooks.json，请在 Codex /hooks 中审核并信任"
+            match agent {
+                AgentId::Codex => "已写入 hooks.json，请在 Codex /hooks 中审核并信任",
+                AgentId::OpenCode => "已写入插件，请重新加载 OpenCode 服务",
+                AgentId::DeepSeekHarness => "已生成配置，请在宿主挂载 dsh-hooks-codex",
+            }
         });
         Ok(())
     }
-    fn codex_row(&self) -> Div {
+    fn agent_row(&self, agent: AgentId) -> Div {
+        let info = &self.agents[agent.key()];
         let u = &self.ui;
-        let installed = self.codex == "installed";
-        let partial = self.codex == "partial";
-        let error = self.codex["error"].as_str();
+        let installed = info["status"] == "installed";
+        let partial = info["status"] == "partial";
+        let error = info["error"].as_str();
         let status = if let Some(reason) = error {
             reason
         } else if installed || partial {
@@ -123,8 +141,14 @@ impl Settings {
             } else if partial {
                 "需要升级 Hooks 或修复程序路径"
             } else {
-                "已接入 · 请在 Codex /hooks 中确认信任"
+                match agent {
+                    AgentId::Codex => "已接入 · 请在 Codex /hooks 中确认信任",
+                    AgentId::OpenCode => "已写入插件 · 本轮结束、等待授权",
+                    AgentId::DeepSeekHarness => "已生成配置 · 需手动挂载 dsh-hooks-codex",
+                }
             }
+        } else if agent == AgentId::DeepSeekHarness {
+            "仅本轮结束 · 需手动挂载"
         } else {
             "未接入 · 本轮结束、等待授权"
         };
@@ -135,9 +159,17 @@ impl Settings {
                 col()
                     .flex_1()
                     .min_w_0()
-                    .child(bold("Codex Hooks"))
+                    .child(bold(if agent == AgentId::Codex {
+                        "Codex Hooks"
+                    } else {
+                        agent.label()
+                    }))
                     .child(u.small(status.to_owned())),
             )
+            .when(agent == AgentId::DeepSeekHarness && installed, |r| {
+                let snippet = format!(include_str!("../agent/deepseek.patch.yml"), info["path"]);
+                r.child(u.tool("copy", "复制挂载配置", super::pages::copy(snippet)))
+            })
             .when(error.is_some(), |r| {
                 r.child(u.button("重试", |s, _, _| {
                     s.reload();
@@ -145,19 +177,25 @@ impl Settings {
                 }))
             })
             .when(installed || partial, |r| {
-                r.child(u.button("卸载", |s, _, _| {
+                r.child(u.button("卸载", move |s, _, _| {
                     s.check(
                         "卸载",
-                        "仅移除 SNotice 自动添加的 Codex Hooks，保留其他命令和通知触发器。",
-                        |s, _, _| s.update_codex("remove"),
+                        "仅移除此来源的 SNotice 托管内容，保留其他命令和通知触发器。",
+                        move |s, _, _| s.update_agent(agent, "remove"),
                     );
                     Ok(())
                 }))
             })
             .when(!installed && error.is_none(), |r| {
                 r.child(u.primary(
-                    if partial { "修复" } else { "一键接入" },
-                    |s, _, _| s.update_codex("install"),
+                    if partial {
+                        "修复"
+                    } else if agent == AgentId::DeepSeekHarness {
+                        "生成配置"
+                    } else {
+                        "一键接入"
+                    },
+                    move |s, _, _| s.update_agent(agent, "install"),
                 ))
             })
     }

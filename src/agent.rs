@@ -1,3 +1,4 @@
+use snotice_core::agent::{AgentEvent, AgentId};
 use std::{
     ffi::OsString,
     io::{Read, Write},
@@ -23,10 +24,11 @@ fn local_address(mut addr: SocketAddr) -> Result<SocketAddr, &'static str> {
 }
 
 pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn std::error::Error>> {
-    let usage = "usage: snotice agent-hook codex <HTTP trigger ID>";
-    if !args.next().is_some_and(|v| v == "codex") {
-        return Err(usage.into());
-    }
+    let usage = "usage: snotice agent-hook <codex|opencode|deepseek-harness> <HTTP trigger ID>";
+    let agent = args
+        .next()
+        .and_then(|a| AgentId::parse(a.to_str()?))
+        .ok_or(usage)?;
     let first = args.next().ok_or(usage)?;
     let managed = first == "--managed";
     let arg = if managed {
@@ -35,7 +37,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn std::
         first
     };
     // Old managed commands remain notification-only until hooks.json is refreshed.
-    let id = if managed && arg == "--review" {
+    let id = if agent == AgentId::Codex && managed && arg == "--review" {
         args.next()
     } else {
         Some(arg)
@@ -44,7 +46,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn std::
     .filter(|id| crate::hooks::valid_id(id) && args.next().is_none())
     .ok_or(usage)?;
     // Ignore obsolete status-only commands until the next repair or uninstall.
-    if managed && id == "state" {
+    if agent == AgentId::Codex && managed && id == "state" {
         return Ok(());
     }
     let mut bytes = Vec::new();
@@ -56,13 +58,17 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn std::
     }
     let input: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| "invalid event JSON")?;
+    let event = AgentEvent::normalize(agent, &input)?;
+    if managed && !agent.owns(event.kind, &id) {
+        return Err("managed trigger mismatch".into());
+    }
     let (_, config) = crate::prefs::load()?;
-    notify(&config, &input, &id)
+    notify(&config, event, &id)
 }
 
 fn notify(
     config: &serde_json::Value,
-    input: &serde_json::Value,
+    event: AgentEvent<'_>,
     id: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if config["httpOn"] == false {
@@ -72,11 +78,16 @@ fn notify(
         .as_array()
         .and_then(|rules| rules.iter().find(|r| r["type"] == 0 && r["id"] == id))
         .ok_or("HTTP trigger not found")?;
-    let body = snotice_core::agent::codex(input, rule)?.to_string();
-    // The adapter has already checked the event against the closed Codex event list.
-    let event = input["hook_event_name"].as_str().unwrap();
-    let host = if config["codexQuiet"] == true {
+    let body = event.fields(rule)?.to_string();
+    let source = event.agent.key();
+    let kind = event.kind.text().0;
+    let host = if event.agent == AgentId::Codex && config["codexQuiet"] == true {
         format!("X-SNotice-Host: {}\r\n", crate::platform::codex_host())
+    } else if event.agent != AgentId::Codex
+        && config["terminalJump"] == true
+        && crate::platform::desktop().terminal_jump()
+    {
+        format!("X-SNotice-Source-Pid: {}\r\n", std::process::id())
     } else {
         String::new()
     };
@@ -86,7 +97,7 @@ fn notify(
     stream.set_read_timeout(Some(TIMEOUT))?;
     write!(
         stream,
-        "POST /api/hooks/{id} HTTP/1.1\r\nHost: {addr}\r\nX-SNotice-Codex: {event}\r\n{host}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST /api/hooks/{id} HTTP/1.1\r\nHost: {addr}\r\nX-SNotice-Agent: {source}\r\nX-SNotice-Event: {kind}\r\n{host}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )?;
     // Only inspect the status. Never relay server output to the hook protocol.

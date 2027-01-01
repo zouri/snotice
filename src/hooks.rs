@@ -1,5 +1,6 @@
 use crate::notification::Delivery;
 use serde_json::{Value, json};
+use snotice_core::agent::ClickTarget;
 pub use snotice_core::hooks::*;
 use tokio::sync::Semaphore;
 
@@ -19,7 +20,7 @@ pub async fn fire(
     config: &Value,
     pending: &Semaphore,
 ) -> (u16, Value) {
-    fire_batch(rule, input, config, pending, 1, false).await
+    fire_batch(rule, input, config, pending, 1, ClickTarget::None).await
 }
 
 pub async fn fire_batch(
@@ -28,7 +29,7 @@ pub async fn fire_batch(
     config: &Value,
     pending: &Semaphore,
     count: u32,
-    activate_codex: bool,
+    target: ClickTarget,
 ) -> (u16, Value) {
     let fail = |code, msg: &str| (code, json!({"success":false,"error":msg}));
     if rule["enabled"] != true || config["showNotifications"] == false {
@@ -39,7 +40,7 @@ pub async fn fire_batch(
         Ok(p) => p,
         Err(e) => return fail(400, &e),
     };
-    snotice_core::agent::decorate(&mut payloads, count, activate_codex);
+    snotice_core::agent::decorate(&mut payloads, count, target);
     let Ok(_permit) = pending.try_acquire() else {
         return fail(503, "待处理通知过多");
     };

@@ -14,6 +14,9 @@ pub fn config_path() -> Result<PathBuf, String> {
 }
 
 pub fn write(path: &Path, saved: &Value) -> io::Result<()> {
+    write_bytes(path, &serde_json::to_vec_pretty(saved)?)
+}
+pub fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -21,7 +24,7 @@ pub fn write(path: &Path, saved: &Value) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     // Same directory keeps replacement atomic; NamedTempFile is private on Unix.
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    file.write_all(&serde_json::to_vec_pretty(saved)?)?;
+    file.write_all(bytes)?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|e| e.error)?;
     Ok(())

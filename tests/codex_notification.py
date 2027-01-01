@@ -94,7 +94,7 @@ def hook(proc, work, command):
     send(proc, method="initialized", params={})
     entry = call(proc, 2, "hooks/list", cwds=[str(work)])["data"][0]
     [metadata] = entry["hooks"]
-    assert metadata["command"] == command and metadata["eventName"] == "permissionRequest"
+    assert metadata["command"] == command and metadata["eventName"] == ("stop" if stop_test else "permissionRequest")
     return metadata
 
 
@@ -121,7 +121,7 @@ def exercise(proc, work, case):
             assert params["turn"]["status"] == "completed", params
             break
     [run] = hooks
-    assert run["eventName"] == "permissionRequest" and run["executionMode"] == "sync"
+    assert run["eventName"] == ("stop" if stop_test else "permissionRequest") and run["executionMode"] == "sync"
     assert run["status"] == "completed" and run["durationMs"] < 3000, run
     assert native == 1 and commands == ["declined"], (native, commands)
     assert not (work / "marker").exists()
@@ -148,18 +148,22 @@ requires_openai_auth = false
 [projects."{work}"]
 trust_level = "trusted"
 '''
-    trigger = "codex_auth_" + "1"*32
+    trigger = ("codex_turn_" if stop_test else "codex_auth_") + "1"*32
     legacy = "--review " if case == "legacy" else ""
     command = f"{shlex.quote(str(binary))} agent-hook codex --managed {legacy}{trigger}"
     handler = dict(type="command", command=command, timeout=100 if legacy else 3)
-    (home / "hooks.json").write_text(json.dumps(dict(hooks=dict(PermissionRequest=[dict(hooks=[handler])]))))
+    (home / "hooks.json").write_text(json.dumps(dict(hooks={("Stop" if stop_test else "PermissionRequest"): [dict(hooks=[handler])]})))
     (home / "config.toml").write_text(config)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     rule = dict(id=trigger, type=0, name="test", enabled=True, fields=[], fx=[1], body="test", cfg={})
+    if native_test:
+        env["SNOTICE_TEST_NATIVE"] = "1"
+        rule.update(fields=[["project","sample",True],["message","sample",True]],
+                    fx=[0], body="{message}", cfg=dict(title="Codex · {project}",seconds=10))
     (root / "config.json").write_text(json.dumps(dict(bind=f"127.0.0.1:{port}", allow="127.0.0.1",
-                                                    httpOn=True, codexReview=True, hooks=[rule])))
+                                                    httpOn=True, codexJump=True, codexReview=True, hooks=[rule])))
     cli = ["codex", "app-server", "--stdio"]
     with process(cli, work, env) as proc:
         meta = hook(proc, work, command)
@@ -177,19 +181,26 @@ trust_level = "trusted"
         with process(cli, work, env) as proc:
             assert hook(proc, work, command)["trustStatus"] == "trusted"
             exercise(proc, work, case)
+        if native_test:
+            time.sleep(12)
 
 
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Assertions must be enabled")
     subprocess.run(["codex", "--version"], check=True)
-    build = subprocess.check_output(["cargo", "build", "--locked", "-p", "snotice",
-                                     "--message-format=json"], text=True)
-    [app] = [m["executable"] for m in map(json.loads, build.splitlines())
-             if m.get("executable") and m["target"]["name"] == "snotice"]
+    native_test = os.environ.get("SNOTICE_TEST_NATIVE") == "1"
+    stop_test = native_test and os.environ.get("SNOTICE_TEST_STOP") == "1"
+    if native_test:
+        app = str(Path("dist/SNotice.app/Contents/MacOS/snotice").resolve())
+    else:
+        build = subprocess.check_output(["cargo", "build", "--locked", "-p", "snotice",
+                                         "--message-format=json"], text=True)
+        [app] = [m["executable"] for m in map(json.loads, build.splitlines())
+                 if m.get("executable") and m["target"]["name"] == "snotice"]
     with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        for scenario in ("current", "legacy"):
+        for scenario in (("current",) if native_test else ("current", "legacy")):
             with tempfile.TemporaryDirectory(dir="/tmp") as temp:
                 run(Path(temp).resolve(), scenario, server, app)
         server.shutdown()

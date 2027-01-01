@@ -57,9 +57,8 @@ fn valid(key: &str, v: &Value) -> bool {
     match key {
         "hooks" => crate::hooks::validate(v).is_ok(),
         "services" => crate::triggers::validate_services(v).is_ok(),
-        "showNotifications" | "httpOn" | "codexQuiet" | "codexGroup" | "codexJump" => {
-            v.is_boolean()
-        }
+        "showNotifications" | "httpOn" | "codexQuiet" | "codexGroup" | "codexJump"
+        | "terminalJump" => v.is_boolean(),
         "defaultFlashColor" | "defaultBarrageColor" => v.as_str().is_some_and(|s| {
             s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
         }),
@@ -88,6 +87,7 @@ fn read(path: &Path) -> Result<Value, String> {
     saved["codexQuiet"] = json!(false);
     saved["codexGroup"] = json!(true);
     saved["codexJump"] = json!(true);
+    saved["terminalJump"] = json!(true);
     saved["services"] = crate::triggers::service_defaults();
     let data = match fs::read(path) {
         Ok(b) => b,

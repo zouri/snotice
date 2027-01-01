@@ -38,6 +38,7 @@ fn main() {
                 &target,
                 "-emit-object",
                 "src/platform/macos/Overlay.swift",
+                "src/platform/macos/TerminalTarget.swift",
                 "src/platform/macos/MediaBridge.swift",
                 &animations,
                 "-o",
@@ -58,6 +59,7 @@ fn main() {
     println!("cargo:rustc-link-arg={swift}");
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     println!("cargo:rerun-if-changed=src/platform/macos/Overlay.swift");
+    println!("cargo:rerun-if-changed=src/platform/macos/TerminalTarget.swift");
     println!("cargo:rerun-if-changed=src/platform/macos/MediaBridge.swift");
     println!("cargo:rerun-if-changed=src/platform/macos/AnimationLibrary.swift");
 }

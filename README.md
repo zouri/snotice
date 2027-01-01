@@ -2,7 +2,7 @@
 
 桌面通知服务。Rust 常驻进程接收 HTTP、MCP、UDP 组播和 MQTT 消息，投递系统通知和桌面特效。macOS 常驻进程使用 AppKit，Windows 和 Linux X11 使用 GPUI 绘制浮窗。设置与日志共用按需启动的 GPUI 子进程，关窗后退出。
 
-完整桌面端最低支持 macOS 13，Windows x64 和 Linux 桌面端处于实验阶段。支持 Codex Hooks 通知，权限请求由 Codex 处理。
+完整桌面端最低支持 macOS 13，Windows x64 和 Linux 桌面端处于实验阶段。支持 Codex Hooks 通知，以及实验性的 OpenCode 和 DeepSeek Harness 接入。权限请求由来源 Agent 处理。
 
 ## 构建与启动
 
@@ -90,6 +90,48 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 覆盖层类别为 `flash_full`、`flash_edge`、`barrage`。边缘效果可选 sweep、pulse、dual、dash、corner、rainbow。显示位置可选 primary、cursor、all。同类动画相互替换，不同类别可同时显示。
 
 `POST /api/mcp` 接收单次 JSON-RPC 请求，支持 initialize、ping、notifications/initialized、tools/list 和 tools/call。工具定义以当前会话的 `tools/list` 为准；不支持浮窗时会从 [tools.json](src/tools.json) 的基础定义中移除相关参数，并要求系统通知填写正文，不提供 SSE 会话。
+
+## Agent 接入范围
+
+在「设置 → 服务设置 → AI Agent」分别管理各来源。需要开启 HTTP 服务并允许回环访问。每个来源的每种事件对应一个普通 HTTP 触发器，可在「我的触发器」独立设置效果。卸载保留触发器。不支持 Claude Code。详见[事件模型](docs/agent-hooks.md)。
+
+| 来源 | 本轮结束 | 等待授权 | 接入方式 |
+| --- | --- | --- | --- |
+| Codex | Stop | PermissionRequest | 一键接入后在 Codex 审核 |
+| OpenCode（实验） | session.execution.succeeded | permission.asked | 写入用户级插件 |
+| DeepSeek Harness（实验） | Stop | 不支持 | 生成独立配置，手动挂载 |
+
+### 点击通知返回终端（macOS）
+
+在「设置 → 服务设置 → AI Agent」打开「点击 OpenCode 和 DeepSeek Harness 通知返回来源终端」（默认开）。需运行打包的 SNotice.app。此设置只影响系统通知，不改变 Codex 的独立跳转设置。
+
+- Apple Terminal：按终端设备（TTY）查找窗口和标签页。iTerm2、Ghostty 还尝试选中对应的分屏。首次点击时 macOS 可能请求“自动化”权限；可在「系统设置 → 隐私与安全性 → 自动化」调整。SNotice 只请求选择窗口、标签页和分屏，不执行终端命令。
+- 无授权、标签页已关闭、没有匹配的 TTY 或使用 VS Code、WezTerm 时，只尝试激活识别到的终端应用。终端进程已退出或来源不明时不跳转，不重开应用。
+- 请从本机交互终端启动 Agent。OpenCode 建议使用 `opencode run --standalone`。共享后台服务、远程会话和 tmux 等复用器不一定能关联到当前客户端，无法保证精确跳转。
+
+在 Ghostty、iTerm2、Apple Terminal 各自的终端里，从仓库根目录运行 `./tests/terminal_jump.py`。按提示切换窗口、标签页或分屏并点击通知正文。默认模拟两种 Agent 的 Hook 输入，使用真实打包应用和系统通知；加 `--real` 可运行真实宿主。详见[手动跳转验收](docs/agent-hooks.md#手动跳转验收)。
+
+### OpenCode
+
+点「一键接入」写入 `~/.config/opencode/plugins/snotice.js`（设置了 `XDG_CONFIG_HOME` 时使用该目录下的 `opencode/plugins`），然后重载 OpenCode 服务。旧插件如在独立模式下漏报结束通知，点「修复」后重新加载。插件针对 [OpenCode 2.6.7 服务端插件接口](https://opencode.ai/docs/build/plugins/server/)，需能加载 `@opencode/plugin`。仅通知当前工作目录和工作区的事件，子会话成功、失败和中断不触发本轮结束。已写入不代表插件已加载。遇到同名非托管文件或手动修改过的插件时，SNotice 拒绝覆盖或删除。
+
+### DeepSeek Harness
+
+以 DeepSeek Harness 0.4.0-rc.2 的 headless 配置为例（其他配置需将 headless 换成实际的 profile 名）：
+
+1. 安装与宿主版本匹配的 [dsh-hooks-codex](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/experimental/hooks-codex/README.md) 桥接包：`dsh plugin --profile headless add @deepseek-ai/dsh-hooks-codex@0.4.0-rc.2`，此管理命令需要 pnpm。
+2. 点「生成配置」，再点复制图标。生成的 `deepseek-harness-hooks.json` 与 SNotice 配置文件同目录，不使用 Codex 的文件。
+3. 将复制的完整列表项追加到 `$DSH_HOME/profiles/headless/cordis.patch.yml`（默认 `~/.dsh/profiles/headless/cordis.patch.yml`），重启宿主。若之前复制过没有 `insert` 的片段，请替换原片段，不要重复添加。
+
+```yaml
+- insert:
+    - id: snotice-hooks
+      name: '@deepseek-ai/dsh-hooks-codex'
+      config:
+        configPath: "/absolute/path/deepseek-harness-hooks.json"
+```
+
+生成文件不等于已挂载。卸载时也需从宿主移除上面的挂载项。桥接包不支持授权事件，不使用工具调用代替授权请求。
 
 ## Codex Hooks
 

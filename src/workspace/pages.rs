@@ -35,7 +35,7 @@ fn http_address(cfg: &Value, d: &Value) -> String {
 
 use crate::platform::request_example;
 
-fn copy(text: String) -> impl Fn(&mut Settings, &mut Window, &mut Cx) -> Done {
+pub(super) fn copy(text: String) -> impl Fn(&mut Settings, &mut Window, &mut Cx) -> Done {
     move |s, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         s.note("已复制");
