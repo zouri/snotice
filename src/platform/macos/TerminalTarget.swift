@@ -11,7 +11,7 @@ struct TerminalTarget {
 
   // Resolve the short-lived helper while it is waiting for the HTTP response.
   // A detached server without a terminal ancestor cannot identify its client.
-  static func resolve(_ source: pid_t, trace: Bool) -> TerminalTarget? {
+  static func resolve(_ source: pid_t, precise: Bool, trace: Bool) -> TerminalTarget? {
     var path = [CChar](repeating: 0, count: 4096)
     guard proc_pidpath(source, &path, UInt32(path.count)) > 0,
           String(cString: path) == Bundle.main.executablePath else {
@@ -21,7 +21,7 @@ struct TerminalTarget {
     var pid = source
     var device: String?
     defer {
-      if trace { NSLog("SNotice: terminal tty=\(device != nil) device=\(device ?? "none")") }
+      if trace && precise { NSLog("SNotice: terminal tty=\(device != nil) device=\(device ?? "none")") }
     }
     for depth in 0..<32 {
       guard pid > 1 else { break }
@@ -33,7 +33,7 @@ struct TerminalTarget {
       var info = proc_bsdinfo()
       let size = Int32(MemoryLayout.size(ofValue: info))
       guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { break }
-      if device == nil, info.e_tdev != UInt32.max,
+      if precise, device == nil, info.e_tdev != UInt32.max,
          let name = devname(dev_t(bitPattern: info.e_tdev), S_IFCHR) {
         let value = String(cString: name)
         if value.range(of: #"^ttys[0-9]+$"#, options: .regularExpression) != nil {

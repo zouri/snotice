@@ -1,9 +1,12 @@
-use snotice_core::agent::{AgentEvent, AgentId};
+use snotice_core::{
+    agent::{AgentEvent, AgentId, delivery_policy},
+    notification::policy::ClickTarget,
+};
 use std::{
     ffi::OsString,
     io::{Read, Write},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const TIMEOUT: Duration = Duration::from_millis(500);
@@ -24,7 +27,8 @@ fn local_address(mut addr: SocketAddr) -> Result<SocketAddr, &'static str> {
 }
 
 pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn std::error::Error>> {
-    let usage = "usage: snotice agent-hook <codex|opencode|deepseek-harness> <HTTP trigger ID>";
+    let usage =
+        "usage: snotice agent-hook <codex|opencode|deepseek-harness> [--managed] <HTTP trigger ID>";
     let agent = args
         .next()
         .and_then(|a| AgentId::parse(a.to_str()?))
@@ -36,19 +40,11 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn std::
     } else {
         first
     };
-    // Old managed commands remain notification-only until hooks.json is refreshed.
-    let id = if agent == AgentId::Codex && managed && arg == "--review" {
-        args.next()
-    } else {
-        Some(arg)
-    }
-    .and_then(|v| v.into_string().ok())
-    .filter(|id| crate::hooks::valid_id(id) && args.next().is_none())
-    .ok_or(usage)?;
-    // Ignore obsolete status-only commands until the next repair or uninstall.
-    if agent == AgentId::Codex && managed && id == "state" {
-        return Ok(());
-    }
+    let id = arg
+        .into_string()
+        .ok()
+        .filter(|id| crate::hooks::valid_id(id) && args.next().is_none())
+        .ok_or(usage)?;
     let mut bytes = Vec::new();
     std::io::stdin()
         .take(MAX_INPUT + 1)
@@ -59,7 +55,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn std::
     let input: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| "invalid event JSON")?;
     let event = AgentEvent::normalize(agent, &input)?;
-    if managed && !agent.owns(event.kind, &id) {
+    if managed && agent.managed_kind(&id) != Some(event.kind) {
         return Err("managed trigger mismatch".into());
     }
     let (_, config) = crate::prefs::load()?;
@@ -81,28 +77,53 @@ fn notify(
     let body = event.fields(rule)?.to_string();
     let source = event.agent.key();
     let kind = event.kind.text().0;
-    let host = if event.agent == AgentId::Codex && config["codexQuiet"] == true {
+    let policy = delivery_policy(
+        event.agent,
+        event.kind,
+        crate::platform::desktop(),
+        config,
+        Some(std::process::id() as i32),
+    );
+    let host = if policy.quiet() {
         format!("X-SNotice-Host: {}\r\n", crate::platform::codex_host())
-    } else if event.agent != AgentId::Codex
-        && config["terminalJump"] == true
-        && crate::platform::desktop().terminal_jump()
-    {
-        format!("X-SNotice-Source-Pid: {}\r\n", std::process::id())
+    } else if let ClickTarget::Terminal { pid, .. } = policy.target {
+        format!("X-SNotice-Source-Pid: {pid}\r\n")
     } else {
         String::new()
     };
     let addr = local_address(crate::server::bind_address(config)?)?;
+    let deadline = Instant::now() + TIMEOUT;
     let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT)?;
-    stream.set_write_timeout(Some(TIMEOUT))?;
-    stream.set_read_timeout(Some(TIMEOUT))?;
-    write!(
-        stream,
+    let request = format!(
         "POST /api/hooks/{id} HTTP/1.1\r\nHost: {addr}\r\nX-SNotice-Agent: {source}\r\nX-SNotice-Event: {kind}\r\n{host}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
-    )?;
-    // Only inspect the status. Never relay server output to the hook protocol.
+    );
+    // A slow receiver must not reset the hook's budget with each partial response.
+    let remaining = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .ok_or("notification timed out")
+    };
+    let mut pending = request.as_bytes();
+    while !pending.is_empty() {
+        stream.set_write_timeout(Some(remaining()?))?;
+        let n = stream.write(pending)?;
+        if n == 0 {
+            return Err("connection closed".into());
+        }
+        pending = &pending[n..];
+    }
+    // Never relay server output to the hook protocol.
     let mut status = [0; 12];
-    stream.read_exact(&mut status)?;
+    let mut n = 0;
+    while n < status.len() {
+        stream.set_read_timeout(Some(remaining()?))?;
+        let read = stream.read(&mut status[n..])?;
+        if read == 0 {
+            return Err("incomplete response".into());
+        }
+        n += read;
+    }
     if &status != b"HTTP/1.1 200" {
         return Err("delivery rejected; check SNotice logs".into());
     }

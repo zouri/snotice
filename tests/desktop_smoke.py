@@ -177,7 +177,7 @@ def run(args, root):
         elif args.overlay:
             event = dict(hook_event_name="Stop", cwd="/demo")
             for _ in range(2):
-                result = subprocess.run([args.binary, "agent-hook", "codex", "--managed", "animation"],
+                result = subprocess.run([args.binary, "agent-hook", "codex", "animation"],
                                         input=json.dumps(event).encode(),
                                         capture_output=True, env=env, timeout=4)
                 check(result.returncode == 0 and not result.stdout and not result.stderr, result)

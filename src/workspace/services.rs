@@ -54,8 +54,11 @@ impl Settings {
             .child(h2("服务设置"))
             .child(h3("HTTP 服务"))
             .child(self.service_row("http", None))
-            .child(h3("AI Agent"))
-            .child(self.agent_row(AgentId::Codex));
+            .child(h3("AI Agent · 通知接入"));
+        for agent in AgentId::ALL {
+            page = page.child(self.agent_row(agent));
+        }
+        page = page.child(h3("Codex 通知策略"));
         for (key, label) in [
             ("codexGroup", "聚合 2 秒内的重复通知"),
             ("codexQuiet", "Codex 或来源终端在前台时免打扰（授权除外）"),
@@ -71,17 +74,33 @@ impl Settings {
                 );
             }
         }
-        page = page
-            .child(self.agent_row(AgentId::OpenCode))
-            .child(self.agent_row(AgentId::DeepSeekHarness));
         if crate::platform::desktop().terminal_jump() {
             let on = self.cfg["terminalJump"] == true;
-            page = page.child(
+            let precise = self.cfg["terminalPreciseJump"] == true;
+            page = page.child(h3("终端返回")).child(
                 row()
                     .min_h(px(36.))
                     .child(grow().child("点击 OpenCode 和 DeepSeek Harness 通知返回来源终端"))
                     .child(u.switch(on, move |s, _, _| s.save("terminalJump", json!(!on)))),
             );
+            if on {
+                page = page.child(
+                    row()
+                        .min_h(px(36.))
+                        .child(grow().child("精确定位标签页或分屏"))
+                        .child(u.switch(precise, move |s, _, _| {
+                            if precise {
+                                return s.save("terminalPreciseJump", json!(false));
+                            }
+                            s.check(
+                                "开启",
+                                "点击通知时将尝试选择来源标签页或分屏，可能需要 macOS 自动化权限。",
+                                |s, _, _| s.save("terminalPreciseJump", json!(true)),
+                            );
+                            Ok(())
+                        })),
+                );
+            }
         }
         for (key, title, hint) in [
             (GROUP, "局域网组播", "添加组播地址"),
@@ -132,37 +151,40 @@ impl Settings {
         let u = &self.ui;
         let installed = info["status"] == "installed";
         let partial = info["status"] == "partial";
-        let error = info["error"].as_str();
-        let status = if let Some(reason) = error {
+        let error = info["error"].as_str().map(|e| format!("配置异常 · {e}"));
+        let conflict = info["status"] == "conflict";
+        let status = if conflict {
+            "存在冲突 · 请检查已修改的接入文件"
+        } else if let Some(reason) = error.as_deref() {
             reason
         } else if installed || partial {
             if self.cfg["httpOn"] != true {
                 "HTTP 服务已关闭"
             } else if partial {
-                "需要升级 Hooks 或修复程序路径"
+                "需要修复 · 请检查程序路径和触发器"
             } else {
                 match agent {
-                    AgentId::Codex => "已接入 · 请在 Codex /hooks 中确认信任",
-                    AgentId::OpenCode => "已写入插件 · 本轮结束、等待授权",
-                    AgentId::DeepSeekHarness => "已生成配置 · 需手动挂载 dsh-hooks-codex",
+                    AgentId::Codex => "已配置 · 请在 Codex /hooks 中确认信任",
+                    AgentId::OpenCode => "已配置 · 请重新加载 OpenCode",
+                    AgentId::DeepSeekHarness => "已配置 · 需手动挂载 dsh-hooks-codex",
                 }
             }
         } else if agent == AgentId::DeepSeekHarness {
-            "仅本轮结束 · 需手动挂载"
+            "未接入 · 仅本轮结束，需手动挂载"
         } else {
             "未接入 · 本轮结束、等待授权"
         };
-        row()
+        let header = row()
             .min_h(px(66.))
             .gap_2()
             .child(
                 col()
                     .flex_1()
                     .min_w_0()
-                    .child(bold(if agent == AgentId::Codex {
-                        "Codex Hooks"
-                    } else {
-                        agent.label()
+                    .child(bold(match agent {
+                        AgentId::Codex => "Codex Hooks",
+                        AgentId::OpenCode => "OpenCode · 实验性",
+                        AgentId::DeepSeekHarness => "DeepSeek Harness · 实验性配置接入",
                     }))
                     .child(u.small(status.to_owned())),
             )
@@ -170,7 +192,14 @@ impl Settings {
                 let snippet = format!(include_str!("../agent/deepseek.patch.yml"), info["path"]);
                 r.child(u.tool("copy", "复制挂载配置", super::pages::copy(snippet)))
             })
-            .when(error.is_some(), |r| {
+            .when(conflict, |r| {
+                r.child(u.tool(
+                    "copy",
+                    "复制冲突文件路径",
+                    super::pages::copy(strv(&info["path"]).to_owned()),
+                ))
+            })
+            .when(conflict || error.is_some(), |r| {
                 r.child(u.button("重试", |s, _, _| {
                     s.reload();
                     Ok(())
@@ -186,7 +215,7 @@ impl Settings {
                     Ok(())
                 }))
             })
-            .when(!installed && error.is_none(), |r| {
+            .when(!installed && !conflict && error.is_none(), |r| {
                 r.child(u.primary(
                     if partial {
                         "修复"
@@ -195,9 +224,43 @@ impl Settings {
                     } else {
                         "一键接入"
                     },
-                    move |s, _, _| s.update_agent(agent, "install"),
+                    move |s, _, _| {
+                        if !partial {
+                            return s.update_agent(agent, "install");
+                        }
+                        s.check(
+                            "修复",
+                            "仅更新 SNotice 托管配置并补齐缺失的通知触发器。",
+                            move |s, _, _| s.update_agent(agent, "install"),
+                        );
+                        Ok(())
+                    },
                 ))
-            })
+            });
+        let mut section = col().child(header);
+        for (i, rule) in arr(&self.cfg["hooks"]).iter().enumerate() {
+            if kind(rule) == 0
+                && let Some(event) = agent.managed_kind(strv(&rule["id"]))
+            {
+                let label = event.text().1;
+                section = section.child(
+                    row()
+                        .min_h(px(30.))
+                        .pl_3()
+                        .child(
+                            grow()
+                                .child(u.small(strv(&rule["name"]).to_owned()))
+                                .overflow_hidden(),
+                        )
+                        .child(u.tool(
+                            "edit",
+                            format!("编辑{label}触发器"),
+                            move |s, w, cx| s.edit(Some(i), 0, None, false, w, cx),
+                        )),
+                );
+            }
+        }
+        section
     }
     fn service_row(&self, key: &'static str, i: Option<usize>) -> Div {
         let u = &self.ui;

@@ -1,5 +1,8 @@
 use serde_json::{Value, json};
-use snotice_core::agent::{AgentId, append_managed, managed_rules, remove_managed};
+use snotice_core::agent::{
+    AgentId,
+    managed::{Ownership, append_managed, managed_rules, remove_managed},
+};
 use std::{
     fs,
     io::Write,
@@ -89,11 +92,32 @@ pub fn manage(agent: AgentId, action: &str) -> Result<Value, String> {
     Ok(json!({"path":path,"status":result,"config":crate::prefs::current()}))
 }
 
-const PLUGIN: &str = include_str!("opencode.js");
-// Recognize only the exact previous template when repairing an existing install.
-const LEGACY_PLUGIN: &str = include_str!("opencode-v1.js.txt");
-fn plugin(settings: &Value) -> Vec<u8> {
-    format!("const snotice = {settings};\n{PLUGIN}").into_bytes()
+mod plugin;
+fn inspect(
+    agent: AgentId,
+    bytes: &[u8],
+    exe: &str,
+    rules: &Value,
+    doc: &mut Value,
+) -> Result<Ownership, String> {
+    // A second installation is not a moved binary.
+    let valid_path = |old: &str| {
+        let path = Path::new(old);
+        old == exe
+            || (path.has_root()
+                && path.file_name() == Path::new(exe).file_name()
+                && matches!(path.try_exists(), Ok(false)))
+    };
+    if agent == AgentId::OpenCode {
+        return Ok(plugin::inspect(bytes, rules, valid_path));
+    }
+    *doc = serde_json::from_slice(bytes).map_err(|e| format!("接入文件解析失败：{e}"))?;
+    remove_managed(agent, doc, |cmd, kind, id| {
+        agent.matches_rule(kind, id, rules)
+            && crate::platform::hook_path(cmd)
+                .as_deref()
+                .is_some_and(valid_path)
+    })
 }
 
 fn update(
@@ -108,27 +132,17 @@ fn update(
     let mut rules = config["hooks"].clone();
     let id = || uuid::Uuid::new_v4().simple().to_string();
     let mut doc = json!({});
-    let found = if agent == AgentId::OpenCode {
-        if let Some(bytes) = &original {
-            // Only replace the exact generated template, never a user plugin.
-            let settings = std::str::from_utf8(bytes)
-                .ok()
-                .and_then(|s| s.lines().next())
-                .and_then(|s| s.strip_prefix("const snotice = ")?.strip_suffix(';'))
-                .and_then(|s| serde_json::from_str::<Value>(s).ok());
-            if !settings.is_some_and(|s| {
-                plugin(&s) == *bytes
-                    || format!("const snotice = {s};\n{LEGACY_PLUGIN}").as_bytes() == bytes
-            }) {
-                return Err("snotice.js 已修改或非托管插件，请先移走该文件".into());
-            }
+    let ownership = match &original {
+        Some(bytes) => inspect(agent, bytes, exe, &rules, &mut doc)?,
+        None => Ownership::Absent,
+    };
+    let found = match ownership {
+        Ownership::Conflict if action == "status" => return Ok("conflict"),
+        Ownership::Conflict => {
+            return Err("存在冲突：接入文件已修改或不属于当前安装，未覆盖。".into());
         }
-        original.is_some()
-    } else {
-        if let Some(bytes) = &original {
-            doc = serde_json::from_slice(bytes).map_err(|e| format!("hooks.json 解析失败：{e}"))?;
-        }
-        remove_managed(agent, &mut doc)? != 0
+        Ownership::Managed => true,
+        Ownership::Absent => false,
     };
     if action == "remove" {
         if found {
@@ -142,7 +156,8 @@ fn update(
         return Ok("off");
     }
     let merged = if agent == AgentId::OpenCode {
-        managed_rules(agent, &mut rules, id).map(|ids| plugin(&json!({"exe":exe,"rules":ids})))
+        managed_rules(agent, &mut rules, id)
+            .map(|ids| plugin::render(&json!({"exe":exe,"rules":ids})))
     } else {
         let cmd = crate::platform::hook_executable(exe)?;
         append_managed(agent, &mut doc, &mut rules, &cmd, id)
@@ -241,32 +256,16 @@ mod tests {
         assert_eq!(cfg["hooks"].as_array().unwrap().len(), 5);
         let plugin = dir.path().join("opencode");
         let original = fs::read(&plugin).unwrap();
-        let old = String::from_utf8(original.clone())
+        let changed = String::from_utf8(original.clone())
             .unwrap()
-            .replace(PLUGIN, LEGACY_PLUGIN);
-        fs::write(&plugin, old).unwrap();
+            .replace("/new/snotice", "/other/tool");
+        fs::write(&plugin, &changed).unwrap();
         assert_eq!(
-            update(
-                AgentId::OpenCode,
-                &plugin,
-                "/new/snotice",
-                &cfg,
-                "status",
-                unchanged
-            )
-            .unwrap(),
-            "partial"
+            update(AgentId::OpenCode, &plugin, EXE, &cfg, "status", unchanged).unwrap(),
+            "conflict"
         );
-        update(
-            AgentId::OpenCode,
-            &plugin,
-            "/new/snotice",
-            &cfg,
-            "install",
-            unchanged,
-        )
-        .unwrap();
-        assert_eq!(fs::read(&plugin).unwrap(), original);
+        assert!(update(AgentId::OpenCode, &plugin, EXE, &cfg, "install", unchanged).is_err());
+        assert_eq!(fs::read_to_string(&plugin).unwrap(), changed);
         fs::write(&plugin, "// local changes").unwrap();
         for action in ["install", "remove"] {
             assert!(update(AgentId::OpenCode, &plugin, EXE, &cfg, action, unchanged).is_err());
@@ -316,30 +315,31 @@ mod tests {
         .unwrap();
         cfg["hooks"] = rules;
         let first = fs::read(&path).unwrap();
-        let mut legacy: Value = serde_json::from_slice(&first).unwrap();
-        let hooks = legacy["hooks"].as_object_mut().unwrap();
-        assert_eq!(hooks.len(), 2);
-        for name in [
-            "SessionStart",
-            "UserPromptSubmit",
-            "Interrupt",
-            "SessionEnd",
+        let installed: Value = serde_json::from_slice(&first).unwrap();
+        assert_eq!(installed["hooks"].as_object().unwrap().len(), 2);
+        for (key, value) in [
+            ("timeout", json!(100)),
+            ("custom", json!(true)),
+            (
+                "command",
+                json!(
+                    "'other' agent-hook codex --managed codex_auth_11111111111111111111111111111111"
+                ),
+            ),
         ] {
-            hooks.insert(name.into(), json!([{"hooks":[{"type":"command","command":"'old' agent-hook codex --managed state","timeout":3}]}]));
+            let mut changed = installed.clone();
+            changed["hooks"]["PermissionRequest"][0]["hooks"][0][key] = value;
+            fs::write(&path, changed.to_string()).unwrap();
+            assert_eq!(
+                update(AgentId::Codex, &path, EXE, &cfg, "status", unchanged).unwrap(),
+                "conflict"
+            );
+            for action in ["install", "remove"] {
+                assert!(update(AgentId::Codex, &path, EXE, &cfg, action, unchanged).is_err());
+                assert_eq!(fs::read_to_string(&path).unwrap(), changed.to_string());
+            }
         }
-        let permission = &mut hooks["PermissionRequest"][0]["hooks"][0];
-        assert_eq!(permission["timeout"], 3);
-        let command = permission["command"].as_str().unwrap();
-        assert!(command.contains("--managed codex_auth_"));
-        permission["command"] = json!(command.replace("--managed ", "--managed --review "));
-        permission["timeout"] = json!(100);
-        fs::write(&path, legacy.to_string()).unwrap();
-        assert_eq!(
-            update(AgentId::Codex, &path, EXE, &cfg, "status", unchanged).unwrap(),
-            "partial"
-        );
-        update(AgentId::Codex, &path, EXE, &cfg, "install", unchanged).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), first);
+        fs::write(&path, &first).unwrap();
         update(AgentId::Codex, &path, EXE, &cfg, "remove", unchanged).unwrap();
         assert_eq!(
             update(AgentId::Codex, &path, EXE, &cfg, "status", unchanged).unwrap(),

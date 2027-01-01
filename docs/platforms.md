@@ -12,7 +12,7 @@
 | 自定义 MOV、定时移除系统通知 | 支持 | 不支持 | 不支持 | 不支持 |
 | Codex 通知聚合 | 支持 | 支持 | 支持 | 支持 |
 | Codex 来源应用前台免打扰、点击系统通知切回 Codex App | 支持 | 不支持 | 不支持 | 不支持 |
-| OpenCode、DeepSeek Harness 点击返回来源终端 | 支持，标签页定位需自动化权限 | 不支持 | 不支持 | 不支持 |
+| OpenCode、DeepSeek Harness 点击返回来源终端 | 默认激活应用，精确定位另需开启并允许自动化 | 不支持 | 不支持 | 不支持 |
 | 浮窗减少动态效果 | 系统设置 | 系统设置 | SNOTICE_REDUCE_MOTION=1 | 无浮窗 |
 
 HTTP 和 MCP 状态中的 `overlays`、`notificationDuration`、`loginStartup` 表示支持浮窗、定时移除通知和管理登录启动，不表示已授权或已开启。`reducedMotionSource` 表示浮窗读取偏好的来源：`system`、`environment` 或 `none`，不是当前开关值。无图形会话时 `headless` 不声明任何桌面效果。
@@ -44,7 +44,7 @@ cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
 
 ### Codex 通知回归
 
-在已安装 Codex CLI 的 macOS 上运行 `python3 tests/codex_notification.py`。使用临时配置、真实的 `codex app-server` 和本地 Responses 测试服务，验证新版及旧版 `--review` 命令均不返回授权决定。测试端收到一次原生权限请求后拒绝，确认标记文件未被创建。
+在已安装 Codex CLI 的 macOS 上运行 `python3 tests/codex_notification.py`。使用临时配置、真实的 `codex app-server` 和本地 Responses 测试服务，分别验证常驻进程正常和回环接收端不响应两种情况。每轮测试只收到一次原生权限请求，拒绝后标记文件不得创建。无响应时还会检查接收端确实收到了 Hook 请求，且 Codex 记录的 Hook 执行时间低于 1 秒。
 
 ### 原生桌面
 

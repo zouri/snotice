@@ -93,7 +93,7 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 
 ## Agent 接入范围
 
-在「设置 → 服务设置 → AI Agent」分别管理各来源。需要开启 HTTP 服务并允许回环访问。每个来源的每种事件对应一个普通 HTTP 触发器，可在「我的触发器」独立设置效果。卸载保留触发器。不支持 Claude Code。详见[事件模型](docs/agent-hooks.md)。
+在「设置 → 服务设置 → AI Agent」分别管理各来源。需要开启 HTTP 服务并允许回环访问。每个来源的每种事件对应一个普通 HTTP 触发器，可在「我的触发器」独立设置效果，也可从来源下方的编辑按钮直接打开对应触发器。卸载保留触发器。不支持 Claude Code。详见[事件模型](docs/agent-hooks.md)。
 
 | 来源 | 本轮结束 | 等待授权 | 接入方式 |
 | --- | --- | --- | --- |
@@ -105,7 +105,8 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 
 在「设置 → 服务设置 → AI Agent」打开「点击 OpenCode 和 DeepSeek Harness 通知返回来源终端」（默认开）。需运行打包的 SNotice.app。此设置只影响系统通知，不改变 Codex 的独立跳转设置。
 
-- Apple Terminal：按终端设备（TTY）查找窗口和标签页。iTerm2、Ghostty 还尝试选中对应的分屏。首次点击时 macOS 可能请求“自动化”权限；可在「系统设置 → 隐私与安全性 → 自动化」调整。SNotice 只请求选择窗口、标签页和分屏，不执行终端命令。
+- 默认只激活识别到的原应用实例，不查询 TTY，不调用自动化脚本。
+- 另行开启「精确定位标签页或分屏」后，Apple Terminal：按终端设备（TTY）查找窗口和标签页。iTerm2、Ghostty 还尝试选中对应的分屏。首次点击时 macOS 可能请求“自动化”权限；可在「系统设置 → 隐私与安全性 → 自动化」调整。SNotice 只请求选择窗口、标签页和分屏，不执行终端命令。
 - 无授权、标签页已关闭、没有匹配的 TTY 或使用 VS Code、WezTerm 时，只尝试激活识别到的终端应用。终端进程已退出或来源不明时不跳转，不重开应用。
 - 请从本机交互终端启动 Agent。OpenCode 建议使用 `opencode run --standalone`。共享后台服务、远程会话和 tmux 等复用器不一定能关联到当前客户端，无法保证精确跳转。
 
@@ -113,7 +114,7 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 
 ### OpenCode
 
-点「一键接入」写入 `~/.config/opencode/plugins/snotice.js`（设置了 `XDG_CONFIG_HOME` 时使用该目录下的 `opencode/plugins`），然后重载 OpenCode 服务。旧插件如在独立模式下漏报结束通知，点「修复」后重新加载。插件针对 [OpenCode 2.6.7 服务端插件接口](https://opencode.ai/docs/build/plugins/server/)，需能加载 `@opencode/plugin`。仅通知当前工作目录和工作区的事件，子会话成功、失败和中断不触发本轮结束。已写入不代表插件已加载。遇到同名非托管文件或手动修改过的插件时，SNotice 拒绝覆盖或删除。
+点「一键接入」写入 `~/.config/opencode/plugins/snotice.js`（设置了 `XDG_CONFIG_HOME` 时使用该目录下的 `opencode/plugins`），然后重载 OpenCode 服务。插件针对 [OpenCode 2.6.7 服务端插件接口](https://opencode.ai/docs/build/plugins/server/)，需能加载 `@opencode/plugin`。仅通知当前工作目录和工作区的事件，子会话成功、失败和中断不触发本轮结束。已写入不代表插件已加载。遇到同名非托管文件或手动修改过的插件时，SNotice 拒绝覆盖或删除。
 
 ### DeepSeek Harness
 
@@ -137,15 +138,11 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 
 ### 一键接入
 
-在「设置 → 服务设置 → AI Agent → Codex Hooks」点「一键接入」。SNotice 会将当前可执行文件的绝对路径写入用户级 `$CODEX_HOME/hooks.json`（默认 `~/.codex/hooks.json`），并在「我的触发器」中创建「Codex · 本轮执行结束」和「Codex · 正在等待授权」两个 HTTP 触发器。默认使用系统通知，可分别编辑效果。请在 Codex CLI 的 `/hooks` 中审核并信任新增命令；「已接入」只表示配置已写入。
+在「设置 → 服务设置 → AI Agent → Codex Hooks」点「一键接入」。SNotice 会将当前可执行文件的绝对路径写入用户级 `$CODEX_HOME/hooks.json`（默认 `~/.codex/hooks.json`），并在「我的触发器」中创建「Codex · 本轮执行结束」和「Codex · 正在等待授权」两个 HTTP 触发器。默认使用系统通知，可分别编辑效果。请在 Codex CLI 的 `/hooks` 中审核并信任新增命令；「已配置」只表示配置已写入。
 
-接入、修复和卸载均保留其他命令，不修改项目配置、`config.toml` 或 Codex 的信任记录。原文件存在时，修改前在同目录保存 `hooks.json.snotice-*.bak`。移动应用后可重新进入服务设置点「修复」。卸载只移除带 SNotice 托管标记的命令，保留通知触发器，重新接入时复用。已有手动接入的用户请避免重复注册同一事件。
+接入、修复和卸载均保留其他命令，不修改项目配置、`config.toml` 或 Codex 的信任记录。原文件存在时，修改前在同目录保存 `hooks.json.snotice-*.bak`。移动应用后可重新进入服务设置点「修复」。修复和卸载遇到修改过的托管处理器时停止并提示冲突，不覆盖用户改动。卸载只移除确认归属的命令，保留通知触发器，重新接入时复用。已有手动接入的用户请避免重复注册同一事件。
 
-### 返回 Codex
-
-旧版用户请从「服务设置 → AI Agent」点「修复」，在 Codex CLI 的 `/hooks` 中审核改动。即使尚未修复，旧版 `--review` 命令也只触发通知，不等待或输出审批决定。SNotice 不接收用户的授权操作，权限请求始终交由 Codex 及其已有策略处理。
-
-托管 Hooks 只监听 `Stop` 和 `PermissionRequest`。修复会移除旧版托管的状态上报命令，保留用户自己的 Hooks。
+只监听 `Stop` 和 `PermissionRequest`，不返回审批决定，授权始终由 Codex 及其已有策略处理。没有历史协议迁移：请自行检查并移除旧状态上报和审批命令，避免重复注册。
 
 ### 通知策略
 
@@ -179,11 +176,6 @@ curl http://127.0.0.1:38761/api/hooks/ID -H 'Content-Type: application/json' \
 | --- | --- | --- |
 | Stop | turn_end | 本轮执行结束 |
 | PermissionRequest | permission_request | 正在等待授权 |
-| SessionStart | session_start | 会话开始 |
-| UserPromptSubmit | running | 执行中 |
-| SubagentStop | subagent_stop | 子 Agent 已停止 |
-| Interrupt | interrupt | 本轮已中断 |
-| SessionEnd | session_end | 会话结束 |
 
 在终端模拟一次事件（会实际投递，先替换编号）：
 

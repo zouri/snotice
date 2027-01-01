@@ -34,7 +34,7 @@ pub fn configure_multicast(socket: &socket2::Socket) -> std::io::Result<()> {
 mod native {
     unsafe extern "C" {
         pub fn setup_notifications();
-        pub fn codex_active(host: *const std::ffi::c_char) -> i32;
+        pub fn source_active(host: *const std::ffi::c_char) -> i32;
         pub fn login_item(change: i32) -> i32;
         pub fn stop_effects();
 
@@ -59,7 +59,7 @@ pub fn codex_host() -> &'static str {
         .1
 }
 
-pub async fn codex_frontmost(host: &str) -> bool {
+pub async fn source_frontmost(host: &str) -> bool {
     if !HOSTS.iter().any(|(_, bundle)| *bundle == host) {
         return false;
     }
@@ -68,7 +68,7 @@ pub async fn codex_frontmost(host: &str) -> bool {
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
     dispatch2::DispatchQueue::main().exec_async(move || {
-        let _ = tx.send(unsafe { native::codex_active(host.as_ptr()) } != 0);
+        let _ = tx.send(unsafe { native::source_active(host.as_ptr()) } != 0);
     });
     tokio::time::timeout(std::time::Duration::from_millis(150), rx)
         .await

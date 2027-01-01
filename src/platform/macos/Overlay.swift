@@ -26,6 +26,7 @@ import UserNotifications
 private struct Notice: Decodable {
   let activateCodex: Bool?
   let terminalSourcePid: Int32?
+  let terminalPreciseJump: Bool?
   let title, message, category: String
   let flashColor, barrageColor, barrageLane: String?
   let barrageBackground: String?
@@ -62,8 +63,8 @@ func setupNotifications() {
   }
 }
 
-@_cdecl("codex_active")
-func codexActive(_ host: UnsafePointer<CChar>) -> Int32 {
+@_cdecl("source_active")
+func sourceActive(_ host: UnsafePointer<CChar>) -> Int32 {
   NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.lowercased() == String(cString: host) ? 1 : 0
 }
 
@@ -122,7 +123,7 @@ private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     let deadline = DispatchTime.now() + 44
     let identifier = UUID().uuidString
     if let pid = n.terminalSourcePid {
-      let target = TerminalTarget.resolve(pid, trace: Self.tracing)
+      let target = TerminalTarget.resolve(pid, precise: n.terminalPreciseJump == true, trace: Self.tracing)
       if Self.tracing { NSLog("SNotice: terminal resolved=\(target != nil)") }
       terminals[identifier] = target
       DispatchQueue.main.asyncAfter(deadline: deadline + 12) {

@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import socket
 
 
 class Receiver(BaseHTTPRequestHandler):
@@ -42,7 +44,7 @@ def run(binary, server, path):
             input=json.dumps(dict(hook_event_name=name, cwd="/private/demo",
                                   session_id="secret", tool_input="secret")),
             text=True, capture_output=True, timeout=5, env=dict(os.environ, SNOTICE_CONFIG=str(path)))
-        assert not result.stdout and "secret" not in result.stderr, result
+        assert result.returncode == 0 and not result.stdout and "secret" not in result.stderr, result
         return result
 
     for agent, label, name, prefix, kind in cases:
@@ -54,7 +56,32 @@ def run(binary, server, path):
                                        dict(agent=label, project="demo", event=kind, message=message))
     send("deepseek-harness", "PermissionRequest", hooks[-1]["id"])
     send("opencode", "permission.asked", hooks[0]["id"])
+    send("codex", "SessionStart", hooks[0]["id"])
     assert not server.events
+
+    samples = []
+    for _ in range(20):
+        start = time.monotonic()
+        assert not send("opencode", "permission.asked", hooks[3]["id"]).stderr
+        samples.append(time.monotonic() - start)
+    assert len(server.events) == len(samples)
+    print(f"Loopback hook P95: {sorted(samples)[18]*1000:.1f} ms")
+
+    config = json.loads(path.read_text())
+    with socket.socket() as stalled:
+        stalled.bind(("127.0.0.1", 0))
+        stalled.listen()
+        config["bind"] = f"127.0.0.1:{stalled.getsockname()[1]}"
+        path.write_text(json.dumps(config))
+        start = time.monotonic()
+        assert send("codex", "PermissionRequest", hooks[1]["id"]).stderr
+        print(f"Unresponsive receiver: {(time.monotonic()-start)*1000:.1f} ms")
+    assert send("codex", "PermissionRequest", hooks[1]["id"]).stderr
+    config["httpOn"] = False
+    path.write_text(json.dumps(config))
+    assert "HTTP disabled" in send("codex", "Stop", hooks[0]["id"]).stderr
+    path.write_text("{")
+    assert send("codex", "Stop", hooks[0]["id"]).stderr
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ use std::{
 use tokio::sync::Semaphore;
 
 mod agent;
+mod grouping;
 #[cfg(test)]
 mod tests;
 
@@ -29,7 +30,7 @@ struct Service {
     port: u16,
     allowed: Vec<IpNet>,
     pending: Semaphore,
-    agents: agent::Groups,
+    groups: grouping::Groups<agent::Key>,
 }
 fn now() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -91,7 +92,7 @@ impl Service {
             clock: Instant::now(),
             tools: Value::Array(tools),
             pending: Semaphore::new(16),
-            agents: Default::default(),
+            groups: Default::default(),
         }
     }
     fn status(&self) -> Value {

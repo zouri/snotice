@@ -1,7 +1,7 @@
 use crate::notification::Delivery;
 use serde_json::{Value, json};
-use snotice_core::agent::ClickTarget;
 pub use snotice_core::hooks::*;
+use snotice_core::notification::policy::{ClickTarget, decorate};
 use tokio::sync::Semaphore;
 
 fn prepare(
@@ -20,9 +20,24 @@ pub async fn fire(
     config: &Value,
     pending: &Semaphore,
 ) -> (u16, Value) {
-    fire_batch(rule, input, config, pending, 1, ClickTarget::None).await
+    fire_batch(rule, input, config, pending, 1, ClickTarget::None, None).await
 }
 
+pub fn checked_batch(
+    rule: &Value,
+    input: &Value,
+    config: &Value,
+) -> Result<Vec<Value>, (u16, Value)> {
+    let fail = |code, msg: &str| Err((code, json!({"success":false,"error":msg})));
+    if rule["enabled"] != true || config["showNotifications"] == false {
+        return fail(409, "触发器已暂停");
+    }
+    match render(rule, Some(input), config) {
+        Ok(p) if p.is_empty() => fail(403, "通知通道已关闭"),
+        Ok(p) => Ok(p),
+        Err(e) => fail(400, &e),
+    }
+}
 pub async fn fire_batch(
     rule: &Value,
     input: &Value,
@@ -30,17 +45,19 @@ pub async fn fire_batch(
     pending: &Semaphore,
     count: u32,
     target: ClickTarget,
+    quiet_host: Option<&str>,
 ) -> (u16, Value) {
     let fail = |code, msg: &str| (code, json!({"success":false,"error":msg}));
-    if rule["enabled"] != true || config["showNotifications"] == false {
-        return fail(409, "触发器已暂停");
-    }
-    let mut payloads = match render(rule, Some(input), config) {
-        Ok(p) if p.is_empty() => return fail(403, "通知通道已关闭"),
+    let mut payloads = match checked_batch(rule, input, config) {
         Ok(p) => p,
-        Err(e) => return fail(400, &e),
+        Err(e) => return e,
     };
-    snotice_core::agent::decorate(&mut payloads, count, target);
+    if let Some(host) = quiet_host
+        && crate::platform::source_frontmost(host).await
+    {
+        return (200, json!({"success":true,"quiet":true}));
+    }
+    decorate(&mut payloads, count, target);
     let Ok(_permit) = pending.try_acquire() else {
         return fail(503, "待处理通知过多");
     };

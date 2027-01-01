@@ -213,7 +213,8 @@ def run(root, host, server, binary):
     ]
     Path(env["SNOTICE_CONFIG"]).write_text(
         json.dumps(
-            dict(bind=f"127.0.0.1:{port}", allow="127.0.0.1", httpOn=True, hooks=hooks)
+            dict(bind=f"127.0.0.1:{port}", allow="127.0.0.1", httpOn=True,
+                 terminalPreciseJump=probe is not None, hooks=hooks)
         )
     )
     proc = subprocess.Popen(

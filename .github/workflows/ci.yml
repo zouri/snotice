@@ -44,6 +44,12 @@ jobs:
         run: xvfb-run -a cargo test --locked -p snotice isolated_x11_registration -- --ignored
       - name: Build desktop
         run: cargo build --locked -p snotice
+      - name: Check Agent notification projection and failure isolation
+        if: runner.os != 'Windows'
+        run: python3 tests/agent_notification.py target/debug/snotice
+      - name: Check Agent notification projection and failure isolation on Windows
+        if: runner.os == 'Windows'
+        run: python tests/agent_notification.py target/debug/snotice.exe
       - name: Check X11 and Wayland resident, tray, notification and panel IPC
         if: runner.os == 'Linux'
         run: xvfb-run -a sh tests/linux/desktop.sh

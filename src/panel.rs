@@ -194,6 +194,7 @@ pub fn can_save(key: &str) -> bool {
             | "codexGroup"
             | "codexJump"
             | "terminalJump"
+            | "terminalPreciseJump"
             | "showNotifications"
             | "showSound"
             | "appearance"
@@ -285,17 +286,14 @@ fn respond_to(request: Value, events: &mpsc::Sender<Event>) -> Value {
             }
         }
         Some("config") => prefs::current(),
-        Some("agent" | "codex") => {
-            use snotice_core::agent::AgentId;
-            let (agent, index) = if request[0] == "codex" {
-                (AgentId::Codex, 1)
-            } else {
-                let Some(agent) = request[1].as_str().and_then(AgentId::parse) else {
-                    return json!({"error":"未知 Agent"});
-                };
-                (agent, 2)
+        Some("agent") => {
+            let Some(agent) = request[1]
+                .as_str()
+                .and_then(snotice_core::agent::AgentId::parse)
+            else {
+                return json!({"error":"未知 Agent"});
             };
-            match crate::agent::manage(agent, request[index].as_str().unwrap_or("")) {
+            match crate::agent::manage(agent, request[2].as_str().unwrap_or("")) {
                 Ok(v) => v,
                 Err(e) => return json!({"error":e}),
             }

@@ -98,7 +98,7 @@ def hook(proc, work, command):
     return metadata
 
 
-def exercise(proc, work, case):
+def exercise(proc, work):
     thread = call(proc, 3, "thread/start", cwd=str(work), approvalPolicy="on-request",
                   approvalsReviewer="user", sandbox="read-only", ephemeral=True)["thread"]["id"]
     call(proc, 4, "turn/start", threadId=thread,
@@ -125,10 +125,11 @@ def exercise(proc, work, case):
     assert run["status"] == "completed" and run["durationMs"] < 3000, run
     assert native == 1 and commands == ["declined"], (native, commands)
     assert not (work / "marker").exists()
-    print(f"{case}: native approval received in {time.monotonic()-start:.2f}s; no command executed")
+    print(f"native approval received in {time.monotonic()-start:.2f}s; no command executed")
+    return run["durationMs"]
 
 
-def run(root, case, provider, binary):
+def run(root, provider, binary):
     home, work = root / "codex", root / "work"
     home.mkdir()
     work.mkdir()
@@ -149,9 +150,8 @@ requires_openai_auth = false
 trust_level = "trusted"
 '''
     trigger = ("codex_turn_" if stop_test else "codex_auth_") + "1"*32
-    legacy = "--review " if case == "legacy" else ""
-    command = f"{shlex.quote(str(binary))} agent-hook codex --managed {legacy}{trigger}"
-    handler = dict(type="command", command=command, timeout=100 if legacy else 3)
+    command = f"{shlex.quote(str(binary))} agent-hook codex --managed {trigger}"
+    handler = dict(type="command", command=command, timeout=3)
     (home / "hooks.json").write_text(json.dumps(dict(hooks={("Stop" if stop_test else "PermissionRequest"): [dict(hooks=[handler])]})))
     (home / "config.toml").write_text(config)
     with socket.socket() as sock:
@@ -163,7 +163,7 @@ trust_level = "trusted"
         rule.update(fields=[["project","sample",True],["message","sample",True]],
                     fx=[0], body="{message}", cfg=dict(title="Codex · {project}",seconds=10))
     (root / "config.json").write_text(json.dumps(dict(bind=f"127.0.0.1:{port}", allow="127.0.0.1",
-                                                    httpOn=True, codexJump=True, codexReview=True, hooks=[rule])))
+                                                    httpOn=True, codexJump=True, hooks=[rule])))
     cli = ["codex", "app-server", "--stdio"]
     with process(cli, work, env) as proc:
         meta = hook(proc, work, command)
@@ -180,9 +180,29 @@ trust_level = "trusted"
                 time.sleep(0.05)
         with process(cli, work, env) as proc:
             assert hook(proc, work, command)["trustStatus"] == "trusted"
-            exercise(proc, work, case)
+            exercise(proc, work)
         if native_test:
             time.sleep(12)
+    if not native_test:
+        # Leave the request unanswered. A real permission hook must still yield to Codex.
+        provider.calls = 0
+        with socket.socket() as stalled:
+            stalled.bind(("127.0.0.1", 0))
+            stalled.listen()
+            path = root / "config.json"
+            settings = json.loads(path.read_text())
+            settings["bind"] = f"127.0.0.1:{stalled.getsockname()[1]}"
+            path.write_text(json.dumps(settings))
+            with process(cli, work, env) as proc:
+                assert hook(proc, work, command)["trustStatus"] == "trusted"
+                elapsed = exercise(proc, work)
+            stalled.settimeout(1)
+            connection, _ = stalled.accept()
+            with connection:
+                connection.settimeout(1)
+                assert connection.makefile("rb").readline() == f"POST /api/hooks/{trigger} HTTP/1.1\r\n".encode()
+            assert elapsed < 1000, elapsed
+            print(f"Unresponsive receiver: Codex hook completed in {elapsed} ms")
 
 
 if __name__ == "__main__":
@@ -200,7 +220,6 @@ if __name__ == "__main__":
                  if m.get("executable") and m["target"]["name"] == "snotice"]
     with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        for scenario in (("current",) if native_test else ("current", "legacy")):
-            with tempfile.TemporaryDirectory(dir="/tmp") as temp:
-                run(Path(temp).resolve(), scenario, server, app)
+        with tempfile.TemporaryDirectory(dir="/tmp") as temp:
+            run(Path(temp).resolve(), server, app)
         server.shutdown()

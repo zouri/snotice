@@ -15,7 +15,7 @@ async function watch(ctx, signal) {
       // Standalone OpenCode terminates outstanding children on the final event.
       spawnSync(snotice.exe, ["agent-hook", "opencode", "--managed", id], {
         input: JSON.stringify({ hook_event_name: event.type, cwd: directory }),
-        stdio: ["pipe", "ignore", "ignore"], windowsHide: true, timeout: 2000,
+        stdio: ["pipe", "ignore", "ignore"], windowsHide: true, timeout: 1000,
       });
     } catch {
       // A removed session or unavailable notifier must not interrupt the agent.

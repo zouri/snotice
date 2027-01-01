@@ -1,3 +1,4 @@
+pub mod policy;
 use serde_json::{Value, json};
 pub const STYLES: [&str; 6] = ["sweep", "pulse", "dual", "dash", "corner", "rainbow"];
 pub const DISPLAYS: [&str; 3] = ["primary", "cursor", "all"];
